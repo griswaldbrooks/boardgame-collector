@@ -6,6 +6,31 @@ A phone update, an intake receipt and installing the skill each confer zero
 browser access. A supervised first signup must be selected separately. Never
 run the retired processor, including from an old checkout.
 
+## Updating a paused pilot
+
+For an existing v0.3.10 pilot stopped on identity, use this path only under
+separate operator authorization. Keep the timer disabled. Do not repeat
+pilot selection, clear the ledger or run the five-table migration below.
+
+1. Ensure no worker or browser operation is active. Quiesce transfers,
+   disable enrollment, stop intake and preserve a private database backup,
+   configuration, units, source marker and installed skill. Keep the pinned
+   owner and manager unchanged. Preserve the original selection and pause.
+2. Stage the reviewed receiver archive as in §1. Verify the digest and
+   checksums. Use §3 to point the service and source marker at the same new
+   release, install the skill separately and compare both copies. Check
+   intake with enrollment off. Leave old timer instances disabled.
+3. Repeat §4. Privately verify that the stop is resolved, the same approved
+   pilot remains selected, normal processing is off, and the paused item
+   has **no attempt** and no possible click. If evidence differs or is
+   uncertain, stop and reconcile under §6.
+4. Only with explicit permission to resume that pilot, restore enrollment
+   to enabled with the original pins. Check the skill copy again. Use the
+   reviewed worker's `resume` once (§6), confirm the same item is queued,
+   then `run` once (§5). This starts a fresh inspection. On another stop,
+   leave paused. Verify the receipt and actual outcome before considering
+   promotion. Never repeat a possible submission.
+
 ## 1. Prepare a reviewed release and rehearse offline
 
 Use a clean copy of the reviewed commit. From its root, run the following on
@@ -34,6 +59,11 @@ restart. Python uses synthetic SQLite, mocked Hermes and fake browser results
 including verification and a kill between dispatch and read-back. Never send
 synthetic records to a production database or Google. The integration tests
 cannot establish the actual grants, model behavior, Chrome state or delivery.
+The Python skill fixture applies the published CDP call templates and label
+pattern to synthetic controls. It demonstrates why whole-name equality
+misses the address and checks query scope and close targeting. It cannot
+prove that Hermes follows the instructions, exposes those methods, fits
+all pages within budget, or closes the tab on every exit.
 
 On the host, run as the existing unprivileged Meeple user. These are plain
 commands for an operator shell. Set `SHA` to the full reviewed commit and
@@ -200,6 +230,26 @@ by hand.**
    fresh tab, origin, group and account check before each interaction. Never
    start, switch or restart a browser, substitute a profile copy or another
    backend, use agent-browser, run inline code or automate login.
+
+During separately authorized read-only acceptance, verify the following
+without retaining labels, addresses, page content or target IDs.
+
+- Require a fresh `Target.createTarget` result per operation and that exact
+  `target_id` on all page calls. Confirm shallow document → banner → button
+  queries can identify one signed-in account by the complete parenthesized
+  address. A bare `accessibleName` filter misses the longer label. Reject
+  partial or ambiguous matches and matches outside that control. No full
+  accessibility tree, page evaluation, console or additional grants.
+- Check each unfiltered view independently, including the selected pending
+  tab, visible email/status columns, stable contiguous page ranges, totals
+  and explicit empty states. Confirm the scoped responses fit the tool and
+  turn limits. Missing rows or partial searches cannot establish absence.
+  Never approve a join request.
+- Require one `Target.closeTarget` for the created ID on success and every
+  handled stop or error, with no other page work after a stop. An abrupt
+  exit, lost create response or failed close can leave a tab behind. Verify
+  privately before resuming. Never guess ownership or repeat a submission
+  to recover from cleanup failure.
 
 Chat runs through the profile gateway even with `gateway.standalone: true`.
 The user timer starts the worker, which sends a single query per step.
