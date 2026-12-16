@@ -192,7 +192,7 @@ attempt on loss of evidence.
 timer off. Inspect the private ledger locally without copying contents to
 logs. Use the exact original version-2 job and item ID for the selected
 signup (`JOB` and `ITEM`). Ensure there is no other pending work for this
-person, possible prior attempt or withdrawal. Keep all real data private.
+person or possible prior attempt. Keep all real data private.
 Set `enrollment` to `"enabled"` in the private config only at this stage.
 
 ```sh
@@ -206,10 +206,11 @@ promote the worker. Check the actual result against both complete lists and
 the phone's Signup receipts → Refresh outcomes. If the pilot verifiably made
 no change, `pilot` accepts one new explicitly chosen queued signup. That
 covers a result found before any click (Already a member, Already invited,
-Invitation inactive), a withdrawal before any click, and a definite Google
-refusal confirmed by a complete read-back (Failed, Invitation needed, or an
-existing-member duplicate). A click, a missing match or a model claim alone
-proves nothing. An uncertain or unattributed pilot stays locked until private
+Invitation inactive) and a definite Google refusal confirmed by a complete
+read-back that shows the address in neither list (Failed, Invitation needed,
+or a duplicate identifying another address). A duplicate label with the
+address in Members is Member found. A click, a missing match or a model claim
+alone proves nothing. An uncertain or unattributed pilot stays locked until private
 reconciliation records positive evidence of no change (`already_member`,
 `invitation_required` or `blocked`). Each replacement needs separate
 authorization, keeps the earlier receipt, attempt and audit history, never
@@ -217,8 +218,8 @@ resubmits that address and is never automatic. A no-change result never
 promotes, and an active stop blocks replacement. Do not clear the selection
 or edit the database.
 
-Only after comparing a confirmed pilot with the phone and reviewing all queued
-approvals for withdrawals, enable normal processing once.
+Only after comparing a confirmed pilot with the phone, enable normal
+processing once.
 
 ```sh
 /usr/bin/python3 -B "$W" --data "$D" --config "$C" promote
@@ -249,13 +250,13 @@ that no browser operation remains active. After actual human resolution,
 `resume` clears the run-wide stop. Only a preflight with no possible click can
 return to the write queue. A possible submission remains held. Recheck the
 original job and item read-only at most three times, allowing for delayed
-evidence. Use `withdraw` for a withdrawn signup, including while disabled.
-It suppresses work locally and cannot cancel an action already in flight.
-It never removes a Google member or cancels an invitation.
+evidence. Withdrawal and mailing list removal are manual, outside
+enrollment. The worker has no withdrawal command and never removes a member or
+cancels an invitation. A receipt keeps the recorded add or invite result even
+if membership changes later. A completed action is never retried.
 
 ```sh
 systemctl --user disable --now "meeple-enrollment@$SHA.timer"
-/usr/bin/python3 -B "$W" --data "$D" --config "$C" withdraw "$JOB" "$ITEM"
 /usr/bin/python3 -B "$W" --data "$D" --config "$C" resume
 /usr/bin/python3 -B "$W" --data "$D" --config "$C" recheck "$JOB" "$ITEM"
 ```

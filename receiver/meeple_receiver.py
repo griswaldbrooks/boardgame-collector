@@ -240,7 +240,7 @@ class Store:
             work = db.execute('SELECT * FROM enrollment WHERE owner=? AND target=?',
                               (row['owner'], row['target'])).fetchone()
             if work:
-                if work['reason'] == 'withdrawn' or not reconcile or job != work['job'] or item != work['record'] or work['phase'] in ('queued', 'checking', 'possible'):
+                if not reconcile or job != work['job'] or item != work['record'] or work['phase'] in ('queued', 'checking', 'possible'):
                     raise ValueError('Held by Meeple; reconcile the original target after processing stops')
                 db.execute('''UPDATE enrollment SET status=?,reason='attested',source='operator',phase='closed',
                               revision=revision+1 WHERE owner=? AND target=?''',

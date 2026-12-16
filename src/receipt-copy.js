@@ -14,7 +14,6 @@ export const outcomes = {
   blocked: ["Blocked", "permission", "attested"],
   review: [
     "Needs review",
-    "withdrawn",
     "checking",
     "uncertain",
     "invitation_found",
@@ -35,7 +34,6 @@ export const outcomes = {
 };
 
 export const reasons = {
-  withdrawn: "Consent withdrawn. Do not add or invite this person.",
   waiting: "Saved by the receiver. No Google result yet.",
   confirmed: "Membership confirmed after the add.",
   existing: "Found in Members. No change needed.",

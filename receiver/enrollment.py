@@ -123,8 +123,6 @@ def classify(work, seen):
             return 'member_found', 'unattributed'
         if signal == 'added':
             return 'added', 'confirmed'
-        if signal == 'duplicate':
-            return 'already_member', 'duplicate'
         if work['attempt']:
             return 'member_found', 'unattributed'
         return 'already_member', 'existing'
@@ -161,7 +159,7 @@ def classify(work, seen):
 def unchanged(work):
     """A pilot whose settled result verifiably made no change in Google."""
     if not work['attempt']:
-        return work['phase'] == 'closed' or work['reason'] == 'withdrawn'
+        return work['phase'] == 'closed'
     if work['phase'] != 'closed':
         return False
     if work['reason'] == 'attested':
@@ -176,13 +174,13 @@ def get_work(db, owner, target):
                       WHERE e.owner=? AND e.target=?''', (owner, target)).fetchone()
 
 
-def record(db, work, phase, status, reason, *, pause=None, attempt=None, signal=None, observed=False, operator=False):
+def record(db, work, phase, status, reason, *, pause=None, attempt=None, signal=None, observed=False):
     now = int(time.time())
     at = now if observed else None
     attempt = attempt or work['attempt']
     signal = signal or work['signal']
     owner, target = work['owner'], work['target']
-    source = 'operator' if operator else 'browser' if observed else 'worker'
+    source = 'browser' if observed else 'worker'
     membership = at if status in MEMBERSHIP else None
     db.execute('''UPDATE enrollment SET phase=?,status=?,reason=?,source=?,revision=revision+1,
                   attempt=?,signal=?,observed_at=COALESCE(?,observed_at),membership_at=COALESCE(?,membership_at)
@@ -197,8 +195,7 @@ def record(db, work, phase, status, reason, *, pause=None, attempt=None, signal=
     evidence = f'Meeple: {status.replace("_", " ")} ({reason}). Check Signup receipts before any manual action.'
     db.execute('UPDATE outcomes SET status=?,evidence=?,updated=? WHERE owner=? AND target=?',
                (legacy, evidence, now, owner, target))
-    if not operator:
-        db.execute('UPDATE control SET pause=?, active=? WHERE id=1', (pause, target if pause else None))
+    db.execute('UPDATE control SET pause=?, active=? WHERE id=1', (pause, target if pause else None))
 
 
 class Worker:
@@ -226,16 +223,6 @@ class Worker:
         if row['pause'] and not paused:
             raise Stop(row['pause'])
         return row
-
-    def withdraw(self, job, item):
-        # Local suppression is available even while the worker is disabled.
-        with self.store.processor_lock(), self.store.connect() as db:
-            db.execute('BEGIN IMMEDIATE')
-            config = json.loads(self.config.read_text(), object_pairs_hook=unique)
-            work = db.execute('SELECT * FROM enrollment WHERE job=? AND record=?', (job, item)).fetchone()
-            if not work or config['owners'] != [work['owner']]:
-                raise Stop('identity')
-            record(db, work, 'held', 'review', 'withdrawn', operator=True)
 
     def pilot(self, job, item):
         with self.store.processor_lock(), self.store.connect() as db:
@@ -294,7 +281,7 @@ class Worker:
                         query += ' AND job=? AND record=?'
                         args.extend((ctl['pilot_job'], ctl['pilot_record']))
                     if recheck:
-                        query += " AND job=? AND record=? AND phase IN ('closed','held') AND reason!='withdrawn' AND rechecks<?"
+                        query += " AND job=? AND record=? AND phase IN ('closed','held') AND rechecks<?"
                         args.extend((*recheck, MAX_RECHECKS))
                     else:
                         query += " AND phase IN ('queued','historical') AND attempt IS NULL"
@@ -375,7 +362,7 @@ def main():
     parser.add_argument('--data', required=True, type=Path)
     parser.add_argument('--config', required=True, type=Path)
     sub = parser.add_subparsers(dest='command', required=True)
-    for name in ('pilot', 'recheck', 'withdraw'):
+    for name in ('pilot', 'recheck'):
         cmd = sub.add_parser(name)
         cmd.add_argument('job')
         cmd.add_argument('item')
@@ -384,8 +371,8 @@ def main():
     args = parser.parse_args()
     worker = Worker(Store(args.data), args.config)
     try:
-        if args.command in ('pilot', 'withdraw'):
-            getattr(worker, args.command)(args.job, args.item)
+        if args.command == 'pilot':
+            worker.pilot(args.job, args.item)
         elif args.command == 'recheck':
             worker.run((args.job, args.item))
         else:

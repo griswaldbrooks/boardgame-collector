@@ -279,10 +279,12 @@ class WorkerTests(unittest.TestCase):
         self.start(5)
         with self.assertRaisesRegex(e.Stop, 'verification'):
             self.run_steps('verification')
-        self.worker.withdraw(self.job, ITEM)
         with self.assertRaisesRegex(e.Stop, 'verification'):
             self.worker.pilot(self.job, '2'*64)
         self.worker.resume()
+        with self.assertRaisesRegex(e.Stop, 'pilot_unavailable'):
+            self.worker.pilot(self.job, '2'*64)
+        self.run_steps('member')
         self.worker.pilot(self.job, '2'*64)
         self.run_steps('absent', 'invalid', 'absent')
         self.assertEqual((self.read(1)['status'], self.read(1)['reason']), ('failed', 'invalid'))
@@ -304,7 +306,7 @@ class WorkerTests(unittest.TestCase):
             self.worker.promote()
         self.worker.run()
         self.assertEqual(self.calls.count('submit'), 3)
-        self.assertEqual((self.read()['reason'], self.read()['attempt']), ('withdrawn', None))
+        self.assertEqual((self.read()['status'], self.read()['attempt']), ('already_member', None))
         self.assertEqual(self.read(4)['phase'], 'queued')
 
     def test_per_address_results_do_not_stop_other_signups(self):
@@ -342,20 +344,15 @@ class WorkerTests(unittest.TestCase):
                 self.assertEqual(self.read()['status'], expected)
                 self.assertEqual(len(self.calls), len(steps))
 
-    def test_withdrawal_during_pause_does_not_unpause_or_reauthorize(self):
+    def test_duplicate_label_with_member_match_is_unattributed_and_locked(self):
         self.start(2)
-        with self.assertRaises(e.Stop):
-            self.run_steps('verification')
-        self.worker.withdraw(self.job, ITEM)
-        self.assertEqual(self.read()['reason'], 'withdrawn')
-        with self.assertRaisesRegex(e.Stop, 'verification'):
-            self.worker.run()
-        self.worker.resume()
-        self.worker.run()
-        with self.assertRaises(e.Stop):
-            self.worker.run((self.job, ITEM))
-        self.assertEqual(self.calls, ['inspect'])
-        self.assertEqual(self.read()['reason'], 'withdrawn')
+        self.run_steps('absent', 'duplicate', 'member')
+        self.assertEqual((self.read()['status'], self.read()['reason']), ('member_found', 'unattributed'))
+        with self.assertRaisesRegex(e.Stop, 'pilot_unavailable'):
+            self.worker.pilot(self.job, '2'*64)
+        with self.assertRaisesRegex(e.Stop, 'pilot_unconfirmed'):
+            self.worker.promote()
+        self.assertEqual(self.calls.count('submit'), 1)
 
     def test_global_stops_cannot_be_auto_resumed(self):
         self.start()

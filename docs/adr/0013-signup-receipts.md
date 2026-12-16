@@ -82,12 +82,14 @@ quiet hours and the pinned config before committing the attempt. Stop
 immediately on verification or any run-wide failure. Require human resolution
 before resuming. Per-address results, including an unclear response, hold only
 that target. Quiet hours or a disabled config end a run without a stop. A
-pilot that verifiably made no change (found before a click, withdrawn before
-a click, a definite refusal confirmed by read-back, or operator-attested) may
-be replaced by explicit selection. An address that appears before the click
+pilot that verifiably made no change (found before a click, a definite refusal
+confirmed by a read-back showing neither list, or operator-attested) may be
+replaced by explicit selection. Withdrawal and removal stay manual, outside
+enrollment. An address that appears before the click
 is skipped. Read-back shows it with attribution unconfirmed. A separate inspection checks both lists. A specific add
-result plus a member match confirms Added. An explicit existing-member
-duplicate can identify an alias. Membership without attribution is Member
+result plus a member match confirms Added. An explicit duplicate with the
+address in neither list can identify an alias. A duplicate label plus a member
+match is Member found. Membership without attribution is Member
 found. A specific new invitation plus a matching pending entry confirms
 Invited. Invitation needed requires explicit evidence that none was sent.
 Conflicts or insufficient evidence remain under review. Read-only rechecks

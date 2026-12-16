@@ -555,8 +555,7 @@ function verifiedItems(response, entry, records) {
       row.revision < (previous.revision ?? 0) ||
       (previous.attempt && previous.attempt !== row.attempt) ||
       (previous.original_job && previous.original_job !== row.original_job) ||
-      ["attested", "withdrawn"].includes(row.reason) !==
-        (row.source === "operator") ||
+      (row.reason === "attested") !== (row.source === "operator") ||
       (["confirmed", "sent", "unsent"].includes(row.reason) && !row.attempt)
     )
       throw Error("Invalid approval outcome");
