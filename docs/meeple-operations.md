@@ -8,8 +8,8 @@ run the retired processor, including from an old checkout.
 
 ## Updating a paused pilot
 
-For an existing v0.3.10 pilot stopped on identity, use this path only under
-separate operator authorization. Keep the timer disabled. Do not repeat
+For an existing v0.3.10 or v0.3.11 pilot stopped on identity, use this path
+only under separate operator authorization. Keep the timer disabled. Do not repeat
 pilot selection, clear the ledger or run the five-table migration below.
 
 1. Ensure no worker or browser operation is active. Quiesce transfers,
@@ -18,7 +18,8 @@ pilot selection, clear the ledger or run the five-table migration below.
    owner and manager unchanged. Preserve the original selection and pause.
 2. Stage the reviewed receiver archive as in §1. Verify the digest and
    checksums. Use §3 to point the service and source marker at the same new
-   release, install the skill separately and compare both copies. Check
+   v0.3.12 release, install the matching skill separately and compare both
+   copies. The worker and skill must agree on the startup stop codes. Check
    intake with enrollment off. Leave old timer instances disabled.
 3. Repeat §4. Privately verify that the stop is resolved, the same approved
    pilot remains selected, normal processing is off, and the paused item
@@ -59,11 +60,14 @@ restart. Python uses synthetic SQLite, mocked Hermes and fake browser results
 including verification and a kill between dispatch and read-back. Never send
 synthetic records to a production database or Google. The integration tests
 cannot establish the actual grants, model behavior, Chrome state or delivery.
-The Python skill fixture applies the published label patterns to
-independently specified synthetic labels, including line breaks before the
-address, count badges and misleading controls, and checks that the call
-templates stay on the created target with role-only scoped queries. These
-static fixtures cannot prove live Chrome names, that Hermes follows the
+The Python skill fixture checks that the published startup turns query
+buttons under the unnamed banner and Members content under main, each in a
+later turn than its scope, and reread the document. It applies the account,
+group-landmark, Members and view patterns to independently written
+synthetic labels, including line breaks before the address, slugs, suffixes,
+count badges and other views' labels. The stop and
+retry decisions are skill prose the model interprets, so the fixture cannot
+prove them. It also cannot prove live Chrome names, that Hermes follows the
 instructions or exposes those methods, fits all pages within 40 inspect or
 80 submit turns and 600 seconds, or closes the tab on every exit.
 
@@ -240,12 +244,26 @@ During separately authorized read-only acceptance, verify the following
 without retaining labels, addresses, page content or target IDs.
 
 - Require a fresh `Target.createTarget` result per operation and that exact
-  `target_id` on all page calls. Confirm shallow document → banner → button
-  queries can identify one signed-in account by the complete parenthesized
-  address, and that the observed label shape matches the skill's account
-  pattern. A bare `accessibleName` filter misses the longer label. Reject
-  partial or ambiguous matches and matches outside that control. No full
-  accessibility tree, page evaluation, console or additional grants.
+  string `target_id` on all page calls. Confirm the depth-zero document
+  lookup leads to a banner query, then a button query scoped by the banner's
+  numeric `backendDOMNodeId` even when the banner name is empty. Check the
+  complete parenthesized address in the single account label, including
+  when a line break precedes it. Reject partial or ambiguous matches and
+  matches outside that control. No full accessibility tree, page evaluation,
+  console or additional grants.
+- Check the observed origin, Members path and stable root, the group-specific
+  navigation landmark and actual Members content under main: a heading or
+  grid name fully matching the skill's Members pattern, optionally with a
+  count badge, and no Pending members, Pending invitations or Join requests
+  label there. Do not record the observed labels. The display
+  name **Robotics Game Night - Working Group** differs from the slug
+  `boardgamenightwg`. A navigation link cannot prove the active group.
+  A new target's initial `about:blank` allows one extra document read that
+  is not a pass. Missing controls or Members content during initial load
+  allow just one more pass with a fresh document and fresh node IDs on the
+  same target. A query or fragment alone does not change the origin or
+  path. Never repeat a probe after a wrong origin, path or group, a
+  conflicting view, conflict, challenge or tool error.
 - Check each unfiltered view independently, including the selected pending
   tab, visible email/status columns, stable contiguous page ranges, totals
   and explicit empty states. Confirm the scoped responses fit the tool and
@@ -329,6 +347,21 @@ second per-address approval. Phone GETs never trigger the worker. A disabled
 config or absent selection cannot invoke Hermes.
 
 ## 6. Stops, opt-outs and rollback
+
+For startup stops, check the local worker's stop code before resuming.
+The private pause retains that code across restarts. Existing phones keep
+the same receipt vocabulary.
+
+| Local stop | What to verify privately | Receipt reason |
+| --- | --- | --- |
+| `context` | Origin, group and the initial Members view, including another view's label under main | `identity` |
+| `identity` | Pinned manager and exact account control | `identity` |
+| `loading` | The tab stayed `about:blank`, or required controls and a stable document were never established within the bound. The cause is unknown. | `browser` |
+
+These are run-wide stops. After successful startup, an ambiguous list
+view, pagination or control with account and group still verified is an
+incomplete per-address inspection and never submits. Losing the verified
+account, group or tab, or a verification challenge, still stops the run.
 
 A per-address result affects only that signup: a rejection, existing member,
 invitation, pending invitation, unclear response or incomplete read-back.

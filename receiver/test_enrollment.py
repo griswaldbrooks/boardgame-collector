@@ -440,6 +440,45 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(self.read(1)['phase'], 'queued')
         self.assertEqual(self.calls, ['inspect', 'inspect'])
 
+    def test_startup_stops_preserve_private_diagnosis_and_existing_receipt_codes(self):
+        self.start(2)
+        for stop, reason in [('loading', 'browser'), ('context', 'identity'), ('identity', 'identity')]:
+            with self.subTest(stop=stop):
+                with self.assertRaisesRegex(e.Stop, f'^{stop}$'):
+                    self.run_steps({'stop': stop})
+                self.assertEqual(self.control()['pause'], stop)
+                item = self.read()
+                self.assertEqual((item['phase'], item['reason'], item['attempt']), ('paused', reason, None))
+                with self.assertRaisesRegex(e.Stop, f'^{stop}$'):
+                    e.Worker(m.Store(self.root), self.config, self.browser).run()
+                self.worker.resume()
+        self.assertEqual(self.calls, ['inspect'] * 3)
+
+    def test_wrong_observed_group_blocks_even_an_otherwise_complete_inspection(self):
+        self.start()
+
+        def wrong_group(request, lock):
+            return dict(reply(request, 'absent'), group='other-club')
+
+        with self.assertRaisesRegex(e.Stop, '^context$'):
+            e.Worker(self.store, self.config, wrong_group).run()
+        self.assertEqual(self.control()['pause'], 'context')
+        self.assertIsNone(self.read()['attempt'])
+
+    def test_loading_stop_after_dispatch_does_not_release_the_attempt(self):
+        self.start(2)
+        # An attempt already committed before dispatch must stay held, even
+        # if the skill reports an early stop during the submit operation.
+        with self.assertRaisesRegex(e.Stop, '^loading$'):
+            self.run_steps('absent', {'stop': 'loading'})
+        item = self.read()
+        self.assertEqual((item['phase'], item['reason']), ('held', 'browser'))
+        self.assertIsNotNone(item['attempt'])
+        self.worker.resume()
+        self.worker.run()
+        self.assertEqual(self.calls.count('submit'), 1)
+        self.assertEqual(self.read(1)['phase'], 'queued')
+
     def test_tool_approval_stop_pauses_without_blaming_google_permission(self):
         self.start(2)
         with self.assertRaisesRegex(e.Stop, 'browser'):

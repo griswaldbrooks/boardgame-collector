@@ -1,11 +1,12 @@
-"""Apply the skill's published CDP templates and label patterns to synthetic data.
+"""Check the skill's published CDP turns, templates and label patterns on synthetic data.
 
-The JSON block in SKILL.md is the owned call-template contract the model copies
-into `browser_cdp` calls. The label cases below are independently specified
+The JSON plans in SKILL.md specify the order and arguments of the model's
+`browser_cdp` calls. The label cases below are independently specified
 synthetic examples of the operator-confirmed English shapes: the account button
 `Google Account: <display name> (<address>)`, with any whitespace before the
-final address, and navigation labels that may carry a count badge. Static
-fixtures cannot prove live Chrome names, model behavior, budget fit or cleanup.
+final address, the group's navigation landmark, and navigation labels that may
+carry a count badge. The stop decisions are prose the model interprets, so
+these fixtures cannot prove them, live Chrome names, budget fit or cleanup.
 """
 import json
 from pathlib import Path
@@ -14,24 +15,61 @@ import unittest
 
 
 MANAGER = 'manager@example.invalid'
+GROUP_REGION = 'Robotics Game Night - Working Group navigation links'
 
 
 def published():
     skill = Path(__file__).parent / 'skills/bgn-enrollment/SKILL.md'
     blocks = re.findall(r'^```json\n(.*?)\n```', skill.read_text(), re.M | re.S)
-    plan, = [example for example in map(json.loads, blocks) if 'create' in example]
-    return plan
+    examples = list(map(json.loads, blocks))
+    plan, = [example for example in examples if 'create' in example]
+    startup, = [example['startup'] for example in examples if 'startup' in example]
+    return plan, startup
 
 
 class SkillExamples(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.plan = published()
+        cls.plan, cls.startup = published()
         cls.labels = cls.plan['labels']
 
     def capture(self, kind, name):
         match = re.fullmatch(self.labels[kind], name)
         return match and match.groups()
+
+    def test_startup_reads_banner_buttons_in_a_later_turn_and_rechecks_the_document(self):
+        # The pilot stopped after a landmark scan alone. CDP scopes a query by
+        # a backendNodeId that an earlier result returned, so buttons under
+        # the unnamed banner need their own turn after the banner query, and
+        # Members content under main its own turn after main.
+        turns = self.startup['turns']
+        startup_scope = {'panel': 'main'}
+        self.assertEqual((turns[0], turns[-1]), (['document'], ['document']))
+        known, probes = set(), []
+        for turn in turns:
+            prior = set(known)
+            for step in turn:
+                call = self.plan[step]
+                known.add(step)
+                if call['method'] == 'DOM.getDocument':
+                    continue
+                scope = call['params']['backendNodeId'][1:-1]
+                scope = startup_scope.get(scope, scope)
+                with self.subTest(step=step):
+                    self.assertIn(scope, prior)
+                probes.append((scope, call['params']['role']))
+        self.assertCountEqual(probes, [('document', 'banner'), ('banner', 'button'),
+                                       ('document', 'main'), ('document', 'navigation'),
+                                       ('main', 'heading'), ('main', 'grid')])
+
+    def test_group_region_label_requires_the_exact_display_name_landmark(self):
+        self.assertEqual(self.capture('groupNavigation', GROUP_REGION), ())
+        # The display name differs from the slug. A link or substring is no proof.
+        for name in ('', 'Menu', 'Robotics Game Night - Working Group', 'boardgamenightwg navigation links',
+                     'Other Club navigation links', GROUP_REGION + ' extra', ' ' + GROUP_REGION,
+                     GROUP_REGION.lower(), f'{GROUP_REGION} {GROUP_REGION}'):
+            with self.subTest(name=name):
+                self.assertIsNone(self.capture('groupNavigation', name))
 
     def test_account_label_captures_exact_final_address(self):
         # The v0.3.10 pilot label had the address inside a longer name.
@@ -76,6 +114,22 @@ class SkillExamples(unittest.TestCase):
         for name in (' Next page', 'Next page '):
             self.assertEqual(self.capture('next', name), ())
 
+    def test_members_label_allows_count_badges_and_never_matches_another_view(self):
+        for name in ('Members', 'Members 12', 'Members (12)', ' Members\n(3) '):
+            with self.subTest(name=name):
+                self.assertEqual(self.capture('members', name), ())
+        # Neutral headings prove nothing; other views must not pass as Members.
+        for name in ('', 'Group members', 'Members settings', 'members', 'Members (twelve)',
+                     'Members (-1)', 'Members 12 Pending members', 'Pending members',
+                     'Pending invitations (2)', 'Join requests'):
+            with self.subTest(name=name):
+                self.assertIsNone(self.capture('members', name))
+        # Each other view's label is recognized as that view, so it can conflict.
+        self.assertEqual(self.capture('pending', 'Pending members (2)'), ())
+        for view in ('Pending invitations', 'Join requests'):
+            self.assertEqual(self.capture('view', f'{view} 4'), (view,))
+            self.assertIsNone(self.capture('members', f'{view} 4'))
+
     def test_view_labels_reject_other_controls(self):
         for kind, names in (
                 ('pending', ('Members', 'Pending', 'Pending members settings', 'pending members',
@@ -95,7 +149,8 @@ class SkillExamples(unittest.TestCase):
         self.assertEqual(calls.pop('create'), {'method': 'Target.createTarget', 'params': {'url': '<url>'}})
         self.assertEqual(calls.pop('close'),
                          {'method': 'Target.closeTarget', 'params': {'targetId': '<target>'}})
-        self.assertEqual(calls.pop('document')['params'], {'depth': 0})
+        self.assertEqual(calls.pop('document'), {'target_id': '<target>', 'method': 'DOM.getDocument',
+                                                 'params': {'depth': 0}})
         for step, call in calls.items():
             with self.subTest(step=step):
                 self.assertEqual(call['target_id'], '<target>')
