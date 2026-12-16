@@ -1,131 +1,104 @@
-"""Exercise the skill's published CDP examples with synthetic AX responses.
+"""Apply the skill's published CDP templates and label patterns to synthetic data.
 
-Only the templates and label pattern come from the skill. The fixture supplies
-CDP's subtree and equality semantics. This cannot test a model or live Chrome.
+The JSON block in SKILL.md is the owned call-template contract the model copies
+into `browser_cdp` calls. The label cases below are independently specified
+synthetic examples of the operator-confirmed English shapes: the account button
+`Google Account: <display name> (<address>)`, with any whitespace before the
+final address, and navigation labels that may carry a count badge. Static
+fixtures cannot prove live Chrome names, model behavior, budget fit or cleanup.
 """
 import json
 from pathlib import Path
 import re
 import unittest
 
-import enrollment as e
-
 
 MANAGER = 'manager@example.invalid'
-LABEL = 'Google Account: Example Manager (manager@example.invalid)'
 
 
-def node(role, name='', children=(), ignored=False):
-    return dict(role=dict(value=role), name=dict(value=name), children=children, ignored=ignored)
-
-
-def query(root, role, accessibleName=None):
-    """Small queryAXTree oracle. A name filter compares the entire AX name."""
-    if root['role']['value'] == role and (accessibleName is None or root['name']['value'] == accessibleName):
-        yield root
-    for child in root['children']:
-        yield from query(child, role, accessibleName)
+def published():
+    skill = Path(__file__).parent / 'skills/bgn-enrollment/SKILL.md'
+    blocks = re.findall(r'^```json\n(.*?)\n```', skill.read_text(), re.M | re.S)
+    plan, = [example for example in map(json.loads, blocks) if 'create' in example]
+    return plan
 
 
 class SkillExamples(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        skill = Path(__file__).parent / 'skills/bgn-enrollment/SKILL.md'
-        blocks = re.findall(r'^```json\n(.*?)\n```', skill.read_text(), re.M | re.S)
-        examples = [json.loads(block) for block in blocks]
-        cls.plan, = [example for example in examples if 'create' in example]
+        cls.plan = published()
+        cls.labels = cls.plan['labels']
 
-    def setUp(self):
-        self.ids = {'<target>': 'created-here', '<url>': e.MEMBERS}
-        self.nodes = {}
+    def capture(self, kind, name):
+        match = re.fullmatch(self.labels[kind], name)
+        return match and match.groups()
 
-    def call(self, step):
-        # Only shallow document reads and scoped role queries are page calls.
-        template = self.plan[step]
-        params = {k: self.ids.get(v, v) for k, v in template['params'].items()}
-        if step in ('create', 'close'):
-            self.assertNotIn('target_id', template)
-            return template['method'], params
-        self.assertEqual(self.ids[template['target_id']], 'created-here')
-        if template['method'] == 'DOM.getDocument':
-            self.assertEqual(params, {'depth': 0})
-            return self.document
-        self.assertEqual(template['method'], 'Accessibility.queryAXTree')
-        root = self.nodes[params.pop('backendNodeId')]
-        return [n for n in query(root, **params) if not n['ignored']]
+    def test_account_label_captures_exact_final_address(self):
+        # The v0.3.10 pilot label had the address inside a longer name.
+        for name in (f'Google Account: Example Manager ({MANAGER})',
+                     f'Google Account: Example Manager  \n({MANAGER})',
+                     f'Google Account: Example Manager\r\n({MANAGER})',
+                     f'Google Account:\tExample Manager\t({MANAGER})',
+                     f'Google Account: Example Manager (BGN)  \n({MANAGER})',
+                     f'Google Account: Example\nManager ({MANAGER})'):
+            with self.subTest(name=name):
+                self.assertEqual(self.capture('account', name), (MANAGER,))
+        # The pattern never folds case or tags; the exact comparison rejects these.
+        self.assertEqual(self.capture('account', 'Google Account: X (Manager+tag@Example.invalid)'),
+                         ('Manager+tag@Example.invalid',))
 
-    def scope(self, placeholder, result):
-        # AX backendDOMNodeId maps to a numeric DOM backendNodeId.
-        backend_id = len(self.nodes) + 101
-        self.nodes[backend_id] = result
-        self.ids[placeholder] = backend_id
+    def test_account_label_rejects_unrecognized_and_competing_evidence(self):
+        for name in (MANAGER, f'({MANAGER})', f'Google Account ({MANAGER})',
+                     f'Google Account: ({MANAGER})', f'Google Account:Example ({MANAGER})',
+                     f'Other Account: Example ({MANAGER})', f'Compte Google : Example ({MANAGER})',
+                     f'Google Account settings ({MANAGER})', 'Google Account: Example Manager',
+                     f'Google Account: Example Manager {MANAGER}',
+                     f'Google Account: Example Manager ({MANAGER}) switch',
+                     f'Google Account: Example Manager ({MANAGER})\n',
+                     f'Google Account: other@example.invalid ({MANAGER})',
+                     f'Google Account: Example ({MANAGER}) ({MANAGER})',
+                     f'Google Account: Example (({MANAGER}))',
+                     f'Google Account: Example ({MANAGER} other@example.invalid)',
+                     'Google Account: Example (manager@)', 'Google Account: Example (@example.invalid)',
+                     'Google Account: Example (manager@ex@ample.invalid)', 'Google Account: Example ()'):
+            with self.subTest(name=name):
+                self.assertIsNone(self.capture('account', name))
 
-    def identify(self, *banners):
-        # Decoys outside the banner include both a roster match and a button.
-        main = node('main', children=[node('row', MANAGER), node('button', LABEL)])
-        self.document = node('RootWebArea', children=[*banners, main])
-        self.scope('<document>', self.call('document'))
-        banners = self.call('banner')
-        if len(banners) != 1:
-            return False
-        self.scope('<banner>', banners[0])
-        labels = [n['name']['value'] for n in self.call('buttons')
-                  if n['name']['value'].startswith('Google Account')]
-        if len(labels) != 1:
-            return False
-        match = re.fullmatch(self.plan['labelPattern'], labels[0])
-        return bool(match and match[1] == MANAGER)
+    def test_view_labels_allow_count_badges_only(self):
+        for name in ('Pending members', 'Pending members 3', 'Pending members (12)',
+                     ' Pending members\n(2) '):
+            with self.subTest(name=name):
+                self.assertEqual(self.capture('pending', name), ())
+        for view in ('Pending invitations', 'Join requests'):
+            for name in (view, f'{view} 4', f'{view} (4)', f'{view}\n(4)', f' {view} '):
+                with self.subTest(name=name):
+                    self.assertEqual(self.capture('view', name), (view,))
+        for name in (' Next page', 'Next page '):
+            self.assertEqual(self.capture('next', name), ())
 
-    def test_bare_name_misses_long_label_but_scoped_button_identifies_manager(self):
-        banner = node('banner', children=[node('button', 'Help'), node('button', LABEL)])
-        self.assertEqual(list(query(banner, role='button', accessibleName=MANAGER)), [])
-        self.assertTrue(self.identify(banner))
+    def test_view_labels_reject_other_controls(self):
+        for kind, names in (
+                ('pending', ('Members', 'Pending', 'Pending members settings', 'pending members',
+                             'Pending members (2) Join requests', 'Pending members (two)')),
+                ('view', ('Pending invitation', 'Join request', 'Approve join requests',
+                          'Pending invitations and Join requests', 'Join requests (2) Approve all',
+                          'Pending invitations (-1)', 'join requests')),
+                ('next', ('Next', 'Previous page', 'Next page (2)', 'Go to next page', 'Last page'))):
+            for name in names:
+                with self.subTest(kind=kind, name=name):
+                    self.assertIsNone(self.capture(kind, name))
 
-    def test_reject_near_matches_missing_and_ambiguous_evidence(self):
-        button = node('button', LABEL)
-        wrong = node('button', LABEL.replace(MANAGER, 'other@example.invalid'))
-        self.assertFalse(self.identify())
-        self.assertFalse(self.identify(node('banner', children=[button]), node('banner')))
-        for children in ([], [wrong], [button, wrong], [button, button], [node('link', LABEL)],
-                         [node('button', LABEL, ignored=True)], [node('button', MANAGER)],
-                         [node('button', LABEL + ' extra')], [node('button', LABEL.replace('Google', 'Other'))]):
-            self.assertFalse(self.identify(node('banner', children=children)))
-        for value in ('x' + MANAGER, MANAGER + '.extra', MANAGER.upper(), 'manager+tag@example.invalid',
-                      'manager@exampleXinvalid', 'manager@…', MANAGER + ') (' + MANAGER, ''):
-            label = LABEL.replace(MANAGER, value)
-            self.assertFalse(self.identify(node('banner', children=[node('button', label)])))
-
-    def test_page_and_row_scope_exclude_other_panels(self):
-        row = node('row', children=[node('gridcell', 'guest@example.invalid'), node('gridcell', 'Pending')])
-        grid = node('grid', children=[row])
-        main = node('main', children=[grid, node('row', MANAGER)])
-        self.document = node('RootWebArea', children=[node('grid'), main])
-        self.scope('<document>', self.call('document'))
-        self.assertEqual(self.call('main'), [main])
-        self.scope('<main>', main)
-        self.assertEqual(self.call('grid'), [grid])
-        self.scope('<grid>', grid)
-        self.assertEqual(self.call('rows'), [row])
-        self.scope('<row>', row)
-        self.assertEqual([n['name']['value'] for n in self.call('cells')], ['guest@example.invalid', 'Pending'])
-
-    def test_pending_views_and_next_button_are_scoped(self):
-        invitations = node('tab', 'Pending invitations')
-        requests = node('tab', 'Join requests')
-        next_page = node('button', 'Next page')
-        pager = node('navigation', children=[node('button', 'Previous page'), next_page])
-        main = node('main', children=[invitations, requests, pager, node('button', 'Next page')])
-        self.scope('<main>', main)
-        self.scope('<pager>', pager)
-        for view in (invitations, requests):
-            self.ids['<view>'] = view['name']['value']
-            self.assertEqual(self.call('tab'), [view])
-        self.assertEqual(self.call('next'), [next_page])
-
-    def test_create_and_close_address_only_new_target(self):
-        self.assertEqual(self.call('create'), ('Target.createTarget', {'url': e.MEMBERS}))
-        tabs = {'preexisting', 'created-here', 'other'}
-        method, params = self.call('close')
-        self.assertEqual(method, 'Target.closeTarget')
-        tabs.remove(params['targetId'])
-        self.assertEqual(tabs, {'preexisting', 'other'})
+    def test_page_templates_stay_on_created_target_and_scoped_queries(self):
+        # CDP's queryAXTree filters by the entire computed name and, without a
+        # node, searches the whole document. getFullAXTree returns everything.
+        calls = {k: v for k, v in self.plan.items() if k != 'labels'}
+        self.assertEqual(calls.pop('create'), {'method': 'Target.createTarget', 'params': {'url': '<url>'}})
+        self.assertEqual(calls.pop('close'),
+                         {'method': 'Target.closeTarget', 'params': {'targetId': '<target>'}})
+        self.assertEqual(calls.pop('document')['params'], {'depth': 0})
+        for step, call in calls.items():
+            with self.subTest(step=step):
+                self.assertEqual(call['target_id'], '<target>')
+                self.assertEqual(call['method'], 'Accessibility.queryAXTree')
+                self.assertEqual(set(call['params']), {'backendNodeId', 'role'})
+                self.assertRegex(call['params']['backendNodeId'], r'^<\w+>$')

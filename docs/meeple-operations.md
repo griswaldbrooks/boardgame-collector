@@ -59,11 +59,13 @@ restart. Python uses synthetic SQLite, mocked Hermes and fake browser results
 including verification and a kill between dispatch and read-back. Never send
 synthetic records to a production database or Google. The integration tests
 cannot establish the actual grants, model behavior, Chrome state or delivery.
-The Python skill fixture applies the published CDP call templates and label
-pattern to synthetic controls. It demonstrates why whole-name equality
-misses the address and checks query scope and close targeting. It cannot
-prove that Hermes follows the instructions, exposes those methods, fits
-all pages within budget, or closes the tab on every exit.
+The Python skill fixture applies the published label patterns to
+independently specified synthetic labels, including line breaks before the
+address, count badges and misleading controls, and checks that the call
+templates stay on the created target with role-only scoped queries. These
+static fixtures cannot prove live Chrome names, that Hermes follows the
+instructions or exposes those methods, fits all pages within 40 turns and
+600 seconds, or closes the tab on every exit.
 
 On the host, run as the existing unprivileged Meeple user. These are plain
 commands for an operator shell. Set `SHA` to the full reviewed commit and
@@ -237,7 +239,8 @@ without retaining labels, addresses, page content or target IDs.
 - Require a fresh `Target.createTarget` result per operation and that exact
   `target_id` on all page calls. Confirm shallow document → banner → button
   queries can identify one signed-in account by the complete parenthesized
-  address. A bare `accessibleName` filter misses the longer label. Reject
+  address, and that the observed label shape matches the skill's account
+  pattern. A bare `accessibleName` filter misses the longer label. Reject
   partial or ambiguous matches and matches outside that control. No full
   accessibility tree, page evaluation, console or additional grants.
 - Check each unfiltered view independently, including the selected pending
