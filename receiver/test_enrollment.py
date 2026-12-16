@@ -422,6 +422,35 @@ class WorkerTests(unittest.TestCase):
         self.assertNotIn('submit', self.calls)
         self.assertNotIn('private page', str(self.read()))
 
+    def test_tool_approval_stop_pauses_without_blaming_google_permission(self):
+        self.start(2)
+        with self.assertRaisesRegex(e.Stop, 'browser'):
+            self.run_steps('browser')
+        item = self.read()
+        self.assertEqual((item['phase'], item['status'], item['reason'], item['attempt']),
+                         ('paused', 'paused', 'browser', None))
+        self.assertEqual(self.control()['pause'], 'browser')
+        with self.assertRaisesRegex(e.Stop, 'browser'):
+            self.worker.run()
+        self.worker.resume()
+        with self.assertRaisesRegex(e.Stop, 'browser'):
+            self.run_steps('absent', 'browser')
+        item = self.read()
+        self.assertEqual((item['phase'], item['status'], item['reason']), ('held', 'review', 'browser'))
+        self.assertIsNotNone(item['attempt'])
+        self.assertEqual(self.read(1)['phase'], 'queued')
+        self.worker.resume()
+        self.worker.run()
+        self.run_steps('absent', check=True)
+        self.assertEqual(self.calls.count('submit'), 1)
+        self.assertEqual(self.read()['status'], 'review')
+        self.store = m.Store(self.root / 'permission')
+        self.worker = e.Worker(self.store, self.config, self.browser)
+        self.start()
+        with self.assertRaisesRegex(e.Stop, 'permission'):
+            self.run_steps('permission')
+        self.assertEqual((self.read()['status'], self.read()['reason']), ('blocked', 'permission'))
+
     def test_prior_attested_membership_never_authorizes_reenrollment(self):
         legacy = dict(approved(), version=1, key='c'*32)
         del legacy['approval']

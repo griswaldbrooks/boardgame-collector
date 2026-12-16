@@ -15,7 +15,7 @@ Use CDP only to inspect and interact with the ordinary visible UI. No shell, scr
 
 ## Stop first
 
-At **any** point, including during or after a possible click, stop immediately on any verification, CAPTCHA, sign-in, uncertain account/group, approval request or denial, permissions issue, throttle, changed controls, unsafe input, missing capability or browser problem. Do nothing further in Chrome. Never seek an exception or treat a tool approval as consent to enroll. Write just a JSON object with one `stop` code and exit. Use `verification` for any human check (highest priority), `signin`, `identity`, `permission` (including an approval block), `limit`, or `browser` for the remaining cases. Never infer a specific cause. Return only the stop object.
+At **any** point, including during or after a possible click, stop immediately on any verification, CAPTCHA, sign-in, uncertain account/group, Hermes tool approval request or denial, Google permissions issue, throttle, changed controls, unsafe input, missing capability or browser problem. Do nothing further in Chrome. Never seek an exception, grant or wait for approval, retry, or treat a tool approval as consent to enroll. Write just a JSON object with one `stop` code and exit. Use `verification` for any human check (highest priority), `signin`, `identity`, `permission` only when Google visibly denies this manager access, `limit`, or `browser` for the remaining cases, including any Hermes tool approval request or denial. Never infer a specific cause. Return only the stop object.
 
 ## Scope and checks for every operation
 

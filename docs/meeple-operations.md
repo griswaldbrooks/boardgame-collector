@@ -207,7 +207,9 @@ Hermes cron does not run it. With smart approvals, `single_query_mode` and
 `cron_mode` are both `approve`. Applicable commands can pass without a human
 prompt. `unattended_mode: deny` covers separate unattended contexts. Neither
 these settings nor a mail hook restricts the session to browser tools or
-authorizes a signup. Stop on an approval request or denial. Never bypass it.
+authorizes a signup. The skill reports an approval request or denial as a
+`browser` stop, never as `permission`, which is reserved for a visible Google
+manager access denial. Never grant, bypass or retry it.
 
 If the tool scope, route or permissions cannot be established, **leave
 disabled** and escalate. Other jobs may ignore the worker's `processor.lock`
