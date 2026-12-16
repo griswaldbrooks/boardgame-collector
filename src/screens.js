@@ -18,7 +18,7 @@ import {
   resetContact,
   resetLuma,
 } from "./state.js";
-import { splitDraft } from "./parse.js";
+import { isValidEmail, parseBatch, splitDraft } from "./parse.js";
 import { eventDraft, validAttendance } from "./messages.js";
 import {
   enqueue,
@@ -948,6 +948,12 @@ function signupForm(single) {
     emails().length > 0 &&
     emails().every(plainAddress) &&
     (!single || state.name.trim().length <= 200);
+  const captured = () =>
+    single
+      ? isValidEmail(state.email)
+        ? [state.email.trim()]
+        : []
+      : parseBatch(state.batch);
   let origin;
   try {
     origin = enrollmentOrigin();
@@ -994,16 +1000,16 @@ function signupForm(single) {
   );
   const local = cta(
     () => "Save on phone only",
-    () => !busy && valid(),
+    () => !busy && captured().length > 0,
     () => capture(false),
   );
   local.btn.className = "btn-secondary";
   const share = cta(
     () =>
-      valid()
+      isValidEmail(state.email)
         ? "Or send them the self-serve join link"
         : "Enter an email to share the join link",
-    () => !busy && valid(),
+    () => !busy && isValidEmail(state.email),
     () => {
       void handOffJoinLink(state.email.trim()).catch(() => {
         notice.textContent = "Couldn’t open the join link.";
@@ -1028,8 +1034,8 @@ function signupForm(single) {
     share.update();
   }
   async function capture(send) {
-    if (busy || !valid()) return;
-    const list = emails();
+    const list = send ? emails() : captured();
+    if (busy || !list.length || (send && !valid())) return;
     const who = single ? state.name.trim() : "";
     const source = single ? state.source : "";
     busy = true;

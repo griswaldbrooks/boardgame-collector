@@ -201,10 +201,15 @@ Set `enrollment` to `"enabled"` in the private config only at this stage.
 ```
 
 Selection binds one eligible original target in SQLite, even within a batch.
-The command cannot select another pilot. A failed or uncertain result cannot
+Only a confirmed add, invitation or join after the pilot's own submission can
 promote the worker. Check the actual result against both complete lists and
-the phone's Signup receipts → Refresh outcomes. If unresolved, restrict work
-to reconciliation. Do not clear the selection or edit the database.
+the phone's Signup receipts → Refresh outcomes. If the pilot closed with no
+possible submission, for example Already a member, Already invited or
+Invitation inactive, `pilot` accepts one new explicitly chosen queued signup.
+Each replacement needs separate authorization, keeps the earlier receipt and
+audit history and is never automatic. A failed, uncertain or other result
+after a possible click cannot promote or be replaced. Restrict work to
+reconciliation. Do not clear the selection or edit the database.
 
 Only after comparing a confirmed pilot with the phone and reviewing all queued
 approvals for withdrawals, enable normal processing once.
@@ -223,9 +228,13 @@ config or absent selection cannot invoke Hermes.
 
 ## 6. Stops, opt-outs and rollback
 
-On sign-in, human verification, identity drift, permission, UI, limit or
-interruption, **stop**. Leave the rest queued. Never bypass or retry a
-challenge. Disable the timer while resolving the problem. Verify privately
+A per-address result affects only that signup: a rejection, existing member,
+invitation, pending invitation, unclear response or incomplete read-back.
+An uncertain signup stays held for recheck while others continue. On sign-in,
+human verification, identity drift, permission, UI, limit or interruption,
+**stop**. Leave the rest queued. Never bypass or retry a challenge.
+Quiet hours or a disabled config end the run without a stop. An unclicked
+signup returns to the queue and a possible click is held as uncertain. Disable the timer while resolving the problem. Verify privately
 that no browser operation remains active. After actual human resolution,
 `resume` clears the run-wide stop. Only a preflight with no possible click can
 return to the write queue. A possible submission remains held. Recheck the

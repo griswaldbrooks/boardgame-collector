@@ -18,6 +18,7 @@ WELCOME = ('Thanks for signing up for Robotics Board Game Night! You’ll get an
 HERMES = '/home/meeple/.local/bin/hermes'
 TIMEOUT = 660
 STOPS = {'verification', 'signin', 'identity', 'permission', 'browser', 'limit'}
+INACTIVE = {'quiet_hours', 'disabled'}
 SIGNALS = {'added', 'invited', 'duplicate', 'invite_only', 'invalid', 'restricted',
            'ineligible', 'declined', 'unclear'}
 MEMBERSHIP = {'added', 'already_member', 'member_found', 'joined'}
@@ -222,10 +223,19 @@ class Worker:
             owner, manager = self.settings()
             work = db.execute('''SELECT phase FROM enrollment WHERE owner=? AND job=? AND record=?''',
                               (owner, job, item)).fetchone()
-            if not work or work['phase'] != 'queued' or db.execute('SELECT 1 FROM control').fetchone():
+            if not work or work['phase'] != 'queued':
                 raise Stop('pilot_unavailable')
-            db.execute('INSERT INTO control(id,owner,manager,pilot_job,pilot_record) VALUES(1,?,?,?,?)',
-                       (owner, manager, job, item))
+            if not db.execute('SELECT 1 FROM control').fetchone():
+                db.execute('INSERT INTO control(id,owner,manager,pilot_job,pilot_record) VALUES(1,?,?,?,?)',
+                           (owner, manager, job, item))
+                return
+            # Replace only a pilot whose settled result made no change.
+            ctl = self.control(db)
+            previous = db.execute('SELECT phase,attempt FROM enrollment WHERE owner=? AND job=? AND record=?',
+                                  (owner, ctl['pilot_job'], ctl['pilot_record'])).fetchone()
+            if ctl['normal'] or not previous or previous['phase'] != 'closed' or previous['attempt']:
+                raise Stop('pilot_unavailable')
+            db.execute('UPDATE control SET pilot_job=?, pilot_record=? WHERE id=1', (job, item))
 
     def promote(self):
         with self.store.processor_lock(), self.store.connect() as db:
@@ -265,10 +275,10 @@ class Worker:
                         query += ' AND job=? AND record=?'
                         args.extend((ctl['pilot_job'], ctl['pilot_record']))
                     if recheck:
-                        query += ' AND job=? AND record=? AND phase IN ("closed","held") AND reason!="withdrawn" AND rechecks<?'
+                        query += " AND job=? AND record=? AND phase IN ('closed','held') AND reason!='withdrawn' AND rechecks<?"
                         args.extend((*recheck, MAX_RECHECKS))
                     else:
-                        query += ' AND phase IN ("queued","historical") AND attempt IS NULL'
+                        query += " AND phase IN ('queued','historical') AND attempt IS NULL"
                     row = db.execute(query + ' ORDER BY rowid LIMIT 1', args).fetchone()
                     if not row:
                         if recheck:
@@ -289,12 +299,15 @@ class Worker:
                     return
 
     def process(self, lock, work, manager):
-        def step(operation):
+        def ready():
             if quiet_hours():
                 raise Stop('quiet_hours')
             if self.settings() != (work['owner'], manager):
                 raise Stop('identity')
-            return observe(self.adapter, lock, work, manager, operation)
+
+        def inspect():
+            ready()
+            return observe(self.adapter, lock, work, manager, 'inspect')
 
         def persist(*args, **kwargs):
             with self.store.connect() as db:
@@ -303,23 +316,34 @@ class Worker:
                 return get_work(db, work['owner'], work['target'])
 
         try:
-            seen = step('inspect')
+            seen = inspect()
             outcome = classify(work, seen)
             if outcome is None:
+                ready()
                 work = persist('possible', 'review', 'uncertain', attempt=uuid.uuid4().hex,
                                pause='interrupted', observed=True)
-                signal = step('submit')
+                signal = observe(self.adapter, lock, work, manager, 'submit')
                 work = persist('possible', 'review', 'uncertain', signal=signal,
                                pause='interrupted', observed=True)
-                seen = step('inspect')
+                seen = inspect()
                 outcome = classify(work, seen)
             status, reason = outcome
             persist('held' if status == 'review' else 'closed', status, reason, observed=True)
         except Stop as error:
             reason = str(error)
-            if reason not in STOPS | {'quiet_hours'}:
+            if reason not in STOPS | INACTIVE:
                 reason = 'identity'
-            if work['phase'] == 'queued' and not work['attempt']:
+            clicked = work['phase'] == 'possible'
+            if reason in INACTIVE:
+                # Not a run-wide stop. Only a possible click holds the target.
+                if clicked:
+                    persist('held', 'review', 'uncertain')
+                elif work['phase'] == 'queued':
+                    persist('queued', 'received', 'waiting')
+                else:
+                    with self.store.connect() as db:
+                        db.execute('UPDATE control SET pause=NULL, active=NULL WHERE id=1')
+            elif work['phase'] == 'queued' and not work['attempt']:
                 persist('paused', 'blocked' if reason == 'permission' else 'paused', reason, pause=reason)
             else:
                 persist('held', 'review', reason, pause=reason)
@@ -348,7 +372,7 @@ def main():
         else:
             getattr(worker, args.command)()
     except Stop as error:
-        if args.command == 'run' and str(error) in ('quiet_hours', 'disabled'):
+        if args.command == 'run' and str(error) in INACTIVE:
             print('Enrollment inactive:', error)
             return
         raise SystemExit(f'Enrollment stopped: {error}') from None

@@ -77,9 +77,12 @@ incomplete lookup or ambiguous match goes to review.
 
 Only a fresh, clearly absent target can enter the possible-submission phase.
 Commit its unique attempt before dispatch. One ordinary member, direct on,
-Each email, fixed welcome note, one click. Google chooses fallback. Stop
+Each email, fixed welcome note, one click. Google chooses fallback. Check
+quiet hours and the pinned config before committing the attempt. Stop
 immediately on verification or any run-wide failure. Require human resolution
-before resuming. A separate inspection checks both lists. A specific add
+before resuming. Per-address results, including an unclear response, hold only
+that target. Quiet hours or a disabled config end a run without a stop. A
+pilot that closed without an attempt may be replaced by explicit selection. A separate inspection checks both lists. A specific add
 result plus a member match confirms Added. An explicit existing-member
 duplicate can identify an alias. Membership without attribution is Member
 found. A specific new invitation plus a matching pending entry confirms

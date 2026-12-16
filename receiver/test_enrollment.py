@@ -97,11 +97,12 @@ class WorkerTests(unittest.TestCase):
         with self.assertRaises(BlockingIOError):
             self.worker.run()
         if req['operation'] == 'submit':
-            item = self.read()
+            item, = [i for i in self.store.read(self.job, OWNER)['items'] if i['record']['email'] == req['email']]
             self.assertEqual((item['phase'], item['attempt']), ('possible', req['attempt']))
             self.assertEqual((req['direct'], req['subscription'], req['role']), (True, 'Each email', 'member'))
             self.assertIn('unsubscribe', req['welcome'])
-        return reply(req, self.script.pop(0))
+        value = self.script.pop(0)
+        return reply(req, value() if callable(value) else value)
 
     def read(self, index=0):
         return self.store.read(self.job, OWNER)['items'][index]
@@ -217,6 +218,73 @@ class WorkerTests(unittest.TestCase):
         self.run_steps('member', check=True)
         self.assertEqual(self.read()['status'], 'added')
         self.assertEqual(self.calls.count('submit'), 1)
+
+    def control(self):
+        with self.store.connect() as db:
+            return dict(db.execute('SELECT pause, active FROM control').fetchone())
+
+    def test_window_or_disable_before_click_records_no_attempt_or_stop(self):
+        self.start()
+        self.hours.side_effect = [False, False, True]
+        with self.assertRaisesRegex(e.Stop, 'quiet_hours'):
+            self.run_steps('absent')
+        self.hours.side_effect = None
+        off = json.dumps(dict(self.settings, enrollment='off'))
+        with self.assertRaisesRegex(e.Stop, 'disabled'):
+            self.run_steps(lambda: (self.config.write_text(off), 'absent')[1])
+        item = self.read()
+        self.assertEqual((item['phase'], item['status'], item['attempt']), ('queued', 'received', None))
+        self.assertEqual(self.control(), {'pause': None, 'active': None})
+        self.config.write_text(json.dumps(self.settings))
+        self.run_steps('absent', 'added', 'member')
+        self.assertEqual(self.read()['status'], 'added')
+        self.assertEqual(self.calls, ['inspect', 'inspect', 'inspect', 'submit', 'inspect'])
+
+    def test_window_after_click_holds_only_that_target(self):
+        self.start()
+        self.hours.side_effect = [False, False, False, True]
+        with self.assertRaisesRegex(e.Stop, 'quiet_hours'):
+            self.run_steps('absent', 'added')
+        self.hours.side_effect = None
+        self.assertEqual((self.read()['phase'], self.read()['reason']), ('held', 'uncertain'))
+        self.assertEqual(self.control(), {'pause': None, 'active': None})
+        self.worker.run()
+        self.run_steps('member', check=True)
+        self.assertEqual(self.read()['status'], 'added')
+        self.assertEqual(self.calls.count('submit'), 1)
+
+    def test_only_a_no_change_pilot_can_be_replaced_by_explicit_selection(self):
+        self.start(3)
+        self.run_steps('partial')
+        with self.assertRaisesRegex(e.Stop, 'pilot_unavailable'):
+            self.worker.pilot(self.job, '2'*64)
+        self.run_steps('member', check=True)
+        self.assertEqual((self.read()['status'], self.read()['attempt']), ('already_member', None))
+        with self.assertRaisesRegex(e.Stop, 'pilot_unconfirmed'):
+            self.worker.promote()
+        self.worker.pilot(self.job, '2'*64)
+        self.run_steps('absent', 'invited', 'pending')
+        self.assertEqual(self.read(1)['status'], 'invited')
+        self.assertEqual(self.read(2)['phase'], 'queued')
+        with self.assertRaisesRegex(e.Stop, 'pilot_unavailable'):
+            self.worker.pilot(self.job, '3'*64)
+        self.worker.promote()
+        with self.assertRaisesRegex(e.Stop, 'pilot_unavailable'):
+            self.worker.pilot(self.job, '3'*64)
+        self.run_steps('member')
+        self.assertEqual([self.read(i)['status'] for i in range(3)],
+                         ['already_member', 'invited', 'already_member'])
+
+    def test_per_address_results_do_not_stop_other_signups(self):
+        self.start(4)
+        self.run_steps('absent', 'added', 'member')
+        self.worker.promote()
+        self.run_steps('absent', 'invalid', 'absent', 'absent', 'unclear', 'partial', 'member')
+        self.assertEqual([(self.read(i)['status'], self.read(i)['reason']) for i in range(1, 4)],
+                         [('failed', 'invalid'), ('review', 'incomplete'), ('already_member', 'existing')])
+        self.assertEqual(self.control(), {'pause': None, 'active': None})
+        self.worker.run()
+        self.assertEqual(self.calls.count('submit'), 3)
 
     def test_proven_absence_required_and_failures_distinct(self):
         cases = [

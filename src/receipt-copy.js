@@ -10,15 +10,7 @@ export const outcomes = {
   inactive: ["Invitation inactive", "expired"],
   invitation_required: ["Invitation needed", "unsent", "attested"],
   failed: ["Failed", "invalid", "restricted", "ineligible", "declined"],
-  paused: [
-    "Paused",
-    "signin",
-    "verification",
-    "identity",
-    "browser",
-    "limit",
-    "quiet_hours",
-  ],
+  paused: ["Paused", "signin", "verification", "identity", "browser", "limit"],
   blocked: ["Blocked", "permission", "attested"],
   review: [
     "Needs review",
@@ -38,7 +30,6 @@ export const outcomes = {
     "permission",
     "browser",
     "limit",
-    "quiet_hours",
   ],
 };
 
@@ -68,7 +59,6 @@ export const reasons = {
   browser:
     "Meeple couldn’t safely use the form. Check Chrome before continuing.",
   limit: "Google has limited changes. Submissions are on hold.",
-  quiet_hours: "Shared Chrome is reserved. Check the worker before continuing.",
   checking:
     "Check in progress or interrupted. Check the worker if this persists.",
   uncertain:
