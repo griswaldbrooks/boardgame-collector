@@ -268,7 +268,7 @@ systemctl --user disable --now "meeple-enrollment@$SHA.timer"
 
 These are separate remedies. Run only the applicable command. A signup held
 before submission (incomplete or conflicting lookup, or a join request) keeps
-its reason and shows No submission made, even after a clean recheck. It never
+its reason and shows This approval made no submission, even after a clean recheck. It never
 returns to the queue, and Meeple never approves join requests. To finish it,
 a manager privately inspects both complete lists, verifies the person's
 consent, makes any change in Google personally and records the actual outcome

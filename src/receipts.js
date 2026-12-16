@@ -101,8 +101,12 @@ function receiptRow({ entry, item, status, attention, email, id }, expanded) {
   let note = description;
   if (status === "review" && item.attempt && item.reason !== "uncertain") {
     note += " A change may have gone through. Meeple won’t submit again.";
-  } else if (status === "review" && !item.attempt)
-    note += " No submission made.";
+  } else if (
+    status === "review" &&
+    !item.attempt &&
+    ["incomplete", "conflict", "join", "checking"].includes(item.reason)
+  )
+    note += " This approval made no submission.";
   const detail = h(
     "details",
     { class: "receipt-row", "data-id": id },

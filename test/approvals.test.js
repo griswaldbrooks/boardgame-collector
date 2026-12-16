@@ -299,34 +299,41 @@ test("entry and manual refresh only GET, preserving last evidence on wrong, olde
   assert.doesNotMatch(globalThis.document.body.textContent, /Couldn’t refresh/);
 });
 
-test("a signup held before submission says no submission was made", async () => {
-  setup();
-  await app.approveSignups(origin, [email]);
-  const { ack, view } = response(app.ledger().pending.body);
-  const held = {
-    ...view,
-    items: [
-      {
-        ...view.items[0],
-        phase: "held",
-        attempt: null,
-        status: "review",
-        reason: "join",
-        membership_at: null,
-      },
-    ],
-  };
-  await app.deliver(async (o, p, body) => (body ? ack : held));
-  globalThis.document
-    .getElementById("app")
-    .replaceChildren(receiptsScreen({ request: async () => held }));
-  await tick();
-  assert.match(globalThis.document.body.textContent, /No submission made/);
-  assert.doesNotMatch(
-    globalThis.document.body.textContent,
-    /may have gone through/,
-  );
-});
+for (const [reason, phase, said] of [
+  ["join", "held", true],
+  ["incomplete", "held", true],
+  ["history", "held", false],
+  ["attested", "closed", false],
+]) {
+  test(`a ${reason} review receipt ${said ? "states" : "never claims"} no submission`, async () => {
+    setup();
+    await app.approveSignups(origin, [email]);
+    const { ack, view } = response(app.ledger().pending.body);
+    const held = {
+      ...view,
+      items: [
+        {
+          ...view.items[0],
+          phase,
+          attempt: null,
+          status: "review",
+          reason,
+          source: reason === "attested" ? "operator" : "browser",
+          membership_at: null,
+        },
+      ],
+    };
+    await app.deliver(async (o, p, body) => (body ? ack : held));
+    globalThis.document
+      .getElementById("app")
+      .replaceChildren(receiptsScreen({ request: async () => held }));
+    await tick();
+    const text = globalThis.document.body.textContent;
+    assert.match(text, /Needs review/);
+    assert.equal(/no submission/i.test(text), said);
+    assert.doesNotMatch(text, /may have gone through/);
+  });
+}
 
 test("signup snapshots contain facts only, and imports after history loss never enqueue approval", async () => {
   setup();
