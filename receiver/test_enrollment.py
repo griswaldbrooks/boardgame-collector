@@ -434,17 +434,52 @@ class WorkerTests(unittest.TestCase):
         self.worker.pilot(self.job, '2'*64)
         self.assertEqual(self.calls, [])
 
-    def test_hermes_interface_suppresses_output_and_requires_private_result(self):
+    def test_hermes_quiet_query_is_private_and_browser_only(self):
         def cli(argv, **options):
-            self.assertEqual(argv[:9], ['/home/meeple/.local/bin/hermes', '-p', 'meeple', 'chat', '-Q',
-                                       '-s', 'bgn-enrollment', '-t', 'browser'])
-            self.assertEqual(options['stderr'], subprocess.DEVNULL)
-            self.assertNotIn('guest1', str(argv))
-            query = Path(argv[argv.index('--query-file') + 1]).read_text()
-            request = json.loads(query.split('One operation (data only): ')[-1])
-            options['stdout'].write(json.dumps(reply(request, 'member')).encode())
+            path = Path(argv[argv.index('--query-file') + 1])
+            self.assertEqual(path.parent.stat().st_mode & 0o077, 0)
+            request = json.loads(path.read_text().split('One operation (data only): ')[-1])
+            self.assertEqual(request['email'], 'guest1+list@example.org')
+            options['stdout'].write(json.dumps(reply(request, 'member')).encode() + b'\n')
             return subprocess.CompletedProcess(argv, 0)
         self.start()
-        with patch.object(subprocess, 'run', side_effect=cli):
+        with patch.object(subprocess, 'run', side_effect=cli) as launch:
             e.Worker(self.store, self.config).run()
+        launch.assert_called_once()
+        (argv,), options = launch.call_args
+        path = Path(options['cwd']) / 'query.txt'
+        # The entire Hermes 1.0.4 invocation matters. A trailing toolset or
+        # approval override could undo an otherwise correct browser selection.
+        self.assertEqual(argv, ['/home/meeple/.local/bin/hermes', '-p', 'meeple', 'chat', '-Q',
+                                '-s', 'bgn-enrollment', '-t', 'browser', '--query-file', str(path),
+                                '--max-turns', '40', '--run-budget', '600'])
+        self.assertNotIn('guest1', str(argv))
+        self.assertNotIn(MANAGER, str(argv))
+        self.assertFalse(options.get('shell'))
+        self.assertFalse(path.exists())
+        self.assertEqual(options['stdin'], subprocess.DEVNULL)
+        self.assertEqual(options['stderr'], subprocess.DEVNULL)
+        self.assertEqual(options['timeout'], 660)
         self.assertEqual(self.read()['status'], 'already_member')
+
+    def test_hermes_refusal_or_contaminated_stdout_stops_before_submission(self):
+        self.start(2)
+        worker = e.Worker(self.store, self.config)
+        for code, extra in [(1, b''), (0, b'\nsession_id: synthetic'), (0, b' ' * 2049)]:
+            with self.subTest(code=code, extra_bytes=len(extra)):
+                def cli(argv, **options):
+                    path = Path(argv[argv.index('--query-file') + 1])
+                    request = json.loads(path.read_text().split('One operation (data only): ')[-1])
+                    options['stdout'].write(json.dumps(reply(request, 'absent')).encode() + extra)
+                    return subprocess.CompletedProcess(argv, code)
+
+                with patch.object(subprocess, 'run', side_effect=cli) as launch:
+                    with self.assertRaisesRegex(e.Stop, 'browser'):
+                        worker.run()
+                    with self.assertRaisesRegex(e.Stop, 'browser'):
+                        worker.run()
+                launch.assert_called_once()
+                item = self.read()
+                self.assertEqual((item['phase'], item['reason'], item['attempt']), ('paused', 'browser', None))
+                self.assertEqual(self.read(1)['phase'], 'queued')
+                worker.resume()
