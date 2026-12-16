@@ -268,11 +268,12 @@ systemctl --user disable --now "meeple-enrollment@$SHA.timer"
 
 These are separate remedies. Run only the applicable command. A signup held
 before submission (incomplete or conflicting lookup, or a join request) keeps
-its reason and shows This approval made no submission, even after a clean recheck. It never
-returns to the queue, and Meeple never approves join requests. To finish it,
-a manager privately inspects both complete lists, verifies the person's
-consent, makes any change in Google personally and records the actual outcome
-through the reconciliation below. If read-back remains unclear, a manager may privately inspect both complete lists and
+its reason and shows This approval made no submission, even after a clean
+recheck. It never returns to the queue, and Meeple never approves join
+requests. To finish it, a manager privately inspects both complete lists,
+verifies the person's consent, makes any change in Google personally and
+records the actual outcome through the reconciliation below. If read-back
+remains unclear, a manager may privately inspect both complete lists and
 record bounded non-identifying evidence with the original IDs. Use the
 appropriate legacy outcome code. Use `added` if the attempt may have caused
 the membership. Supply `--added-at` only for a known actual addition time.
