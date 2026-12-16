@@ -18,7 +18,7 @@ At **any** point, including during or after a possible click, stop all page work
 - Any human check or CAPTCHA takes priority (`verification`). Use `signin` for sign-in, `permission` only for a visible Google manager access denial and `limit` for a throttle.
 - Use `context` for a wrong or ambiguous origin or group at any point, a conflicting (not merely absent) initial **Members** view at startup (startup step 4), or loss of the verified group. Use `identity` for conflicting, ambiguous or unrecognized account evidence or loss of the verified account. Never keep sampling to find a better match.
 - After startup, with account and group still verified, an ambiguous list subview, pagination or control makes only that lookup incomplete (see the scope checks below). Never submit on it.
-- Only the bounded startup below may look again: one initial `about:blank` read and one more pass for controls still absent. Exhaustion means `loading` (readiness unproven). Never diagnose a mismatch from an empty landmark name or an unqueried control.
+- Only the bounded startup below may look again: one initial `about:blank` read and one more pass for evidence still absent during initial load, as listed there. Exhaustion means `loading` (readiness unproven). Never diagnose a mismatch from an empty landmark name or an unqueried control.
 - Use `browser` for tool errors, Hermes approval requests or denials, unknown target, truncated results, changed controls, unsafe input, missing capability or any other browser problem. Never infer a specific cause.
 
 ## Startup on the new tab
