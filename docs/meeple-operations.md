@@ -121,6 +121,7 @@ RestrictAddressFamilies=AF_INET AF_UNIX
 ```sh
 install -d -m 700 "$K"
 install -m 600 "$R/receiver/skills/bgn-enrollment/SKILL.md" "$K/SKILL.md"
+cmp -s "$R/receiver/skills/bgn-enrollment/SKILL.md" "$K/SKILL.md"
 install -m 600 "$R/receiver/systemd/meeple-enrollment@.service" "$U/"
 install -m 600 "$R/receiver/systemd/meeple-enrollment@.timer" "$U/"
 printf '%s\n' "$SHA" > "$S/SOURCE_COMMIT"
@@ -135,8 +136,9 @@ Expect active intake and `Enrollment inactive: disabled`. Leave the timer
 Tailscale Serve mapping on HTTPS 9443. Verify the existing proxy strips
 spoofed identity headers, rejects unauthorized callers and matches the pin
 before relying on it. Local host processes are trusted. No Serve changes,
-Funnel, root commands, unrelated profile edits or gateway restart. Keep
-manual approvals and the cron denial intact. Leave old host guidance alone.
+Funnel, root commands, unrelated profile edits or gateway restart. Preserve
+the existing Hermes policy, hooks and empty command allowlist. Do not grant
+approval exceptions.
 
 Upgrade the kept phone with the normal same-signer release. Preserve app
 data. Resolve any pending legacy transfer **only at its original pin**.
@@ -161,24 +163,61 @@ from a generic banner. Never export a roster. Verify actual manager rights
 and the shared Chrome context read-only. Nothing in the synthetic suite
 proves a negative lookup or a successful form submission.
 
-The worker invokes Hermes v0.21.5 once per operation using this argv, with
-a private ephemeral query file. **Do not invoke the skill by hand.**
+### Hermes 1.0.4 preflight
+
+Keep enrollment off and the timer disabled during these checks. The worker
+uses the profile's Hermes launcher (private Python 3.14) once per operation.
+Keep the receiver and worker on their existing system Python. The following
+is the fixed argument list for comparison only. **Do not invoke the skill
+by hand.**
 
 ```text
 /home/meeple/.local/bin/hermes -p meeple chat -Q -s bgn-enrollment -t browser --query-file QUERY_FILE --max-turns 40 --run-budget 600
 ```
 
-Verify the installed skill resolves by name, quiet mode returns just the JSON
-object and only the browser toolset is effective. The skill must use the
-existing raw CDP connection to shared Chrome on loopback 9222, a dedicated
-tab, and recheck the context immediately before any interaction. Never start,
-switch or restart a browser. No agent-browser, terminal, inline execution,
-approval exceptions or login automation. If the existing configuration cannot
-meet these constraints, leave disabled. Other jobs may ignore the worker's
-`processor.lock` flock. Keep Chrome free for this operation. No browser work
-08:00–10:00 host local time. The 660-second timeout is reserved before 08:00.
+1. Check the installed version, chat options and profile using read-only
+   metadata. The private temporary file holds a single query. In quiet mode
+   Hermes sends the answer to stdout and session info to stderr. Only one JSON
+   object of at most 2048 bytes and a successful exit can pass the worker's
+   transport checks. Extra output, timeouts and launch failures stop the run.
+2. Confirm the profile's skill lookup resolves `bgn-enrollment` uniquely to
+   `$K/SKILL.md` and the skill is enabled. The release copy alone is outside
+   the profile's skill tree. The timer's service compares both copies on
+   every start. Check the match before manual worker commands too. A missing
+   sole preload can cause a gateway refusal before the operation begins.
+3. Check the **effective** CLI tools, including any extensions. Require only
+   the `browser` toolset with `browser_cdp` available. A toolset listing can
+   include `browser_exec`, which runs host Python and is filtered out without
+   `terminal`. Never add terminal, file or code tools to make it appear.
+   The toolset can also expose dialog and vault tools. The skill permits
+   only `browser_cdp`. A prompt cannot enforce that restriction.
+4. Require the effective raw CDP override to point to the existing shared
+   Chrome on loopback 9222. A live connection override or `BROWSER_CDP_URL`
+   takes precedence over `browser.cdp_url`. The availability check only
+   requires the harness package and a configured override. It makes no
+   connection and proves nothing about the target. Verify the actual context
+   separately under the authorization above. Require a dedicated tab and a
+   fresh tab, origin, group and account check before each interaction. Never
+   start, switch or restart a browser, substitute a profile copy or another
+   backend, use agent-browser, run inline code or automate login.
 
-Hermes is a trusted browser operator. Tool instructions are not a sandbox.
+Chat runs through the profile gateway even with `gateway.standalone: true`.
+The user timer starts the worker, which sends a single query per step.
+Hermes cron does not run it. With smart approvals, `single_query_mode` and
+`cron_mode` are both `approve`. Applicable commands can pass without a human
+prompt. `unattended_mode: deny` covers separate unattended contexts. Neither
+these settings nor a mail hook restricts the session to browser tools or
+authorizes a signup. The skill reports an approval request or denial as a
+`browser` stop, never as `permission`, which is reserved for a visible Google
+manager access denial. Never grant, bypass or retry it.
+
+If the tool scope, route or permissions cannot be established, **leave
+disabled** and escalate. Other jobs may ignore the worker's `processor.lock`
+flock. Keep Chrome free for this operation. No browser work 08:00–10:00 host
+local time. The 660-second timeout is reserved before 08:00.
+
+Hermes is a trusted browser operator. Raw CDP can reach other tabs and
+sensitive browser state. There is no technical per-tab or per-method sandbox.
 Verify session retention, debug logs, provider exposure and browser tool
 privacy before enabling. Require no sensitive logs, screenshots or saved page
 content. The worker suppresses process stderr, accepts a bounded structured

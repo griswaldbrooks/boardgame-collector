@@ -134,8 +134,8 @@ or outcome-mutation endpoint exists.
 
 ## Packaging and design
 
-Version **0.3.9** adds signup approvals and per-address receipts. See the
-[release notes](docs/releases/v0.3.9.md). Merging this version bump triggers the
+Version **0.3.10** updates Meeple's enrollment instructions for Hermes 1.0.4.
+See the [release notes](docs/releases/v0.3.10.md). Merging this version bump triggers the
 existing signed-release workflow, so merge/release remains an owner gate.
 Release pipeline, package identity and signer continuity remain in
 [ADR 0006](docs/adr/0006-release-pipeline.md) and
