@@ -166,6 +166,7 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(m.added_timestamp('2020-01-02T04:34:05+01:30'), 1577934245)
         self.assertEqual(m.added_timestamp('2020-01-02T01:34:05-01:30'), 1577934245)
 
+    @unittest.skipUnless((m.REPO / ".git").exists(), "Repository write guard applies only in a checkout")
     def test_export_and_backup_refuse_to_write_inside_the_public_repository(self):
         self.intake()
         for name in ['ledger.json', 'receiver/ledger.json', 'docs/../ledger.json']:
