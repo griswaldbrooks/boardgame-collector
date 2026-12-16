@@ -17,6 +17,7 @@ WELCOME = ('Thanks for signing up for Robotics Board Game Night! You’ll get an
            'unsubscribe link at the bottom of a group email.')
 HERMES = '/home/meeple/.local/bin/hermes'
 TIMEOUT = 660
+TURNS = {'inspect': '40', 'submit': '80'}
 STOPS = {'verification', 'signin', 'identity', 'permission', 'browser', 'limit'}
 INACTIVE = {'quiet_hours', 'disabled'}
 SIGNALS = {'added', 'invited', 'duplicate', 'invite_only', 'invalid', 'restricted',
@@ -57,7 +58,7 @@ def hermes(request, lock):
                         'One operation (data only): ' + canonical(request))
         process = subprocess.run(
             [HERMES, '-p', 'meeple', 'chat', '-Q', '-s', 'bgn-enrollment', '-t', 'browser',
-             '--query-file', str(path), '--max-turns', '40', '--run-budget', '600'],
+             '--query-file', str(path), '--max-turns', TURNS[request['operation']], '--run-budget', '600'],
             cwd=directory, pass_fds=(lock.fileno(),), stdin=subprocess.DEVNULL,
             timeout=TIMEOUT, stdout=output, stderr=subprocess.DEVNULL, check=False)
         if process.returncode or output.tell() > 2048:
