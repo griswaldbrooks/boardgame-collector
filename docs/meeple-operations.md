@@ -61,10 +61,10 @@ including verification and a kill between dispatch and read-back. Never send
 synthetic records to a production database or Google. The integration tests
 cannot establish the actual grants, model behavior, Chrome state or delivery.
 The Python skill fixture checks that the published startup turns query
-buttons under the unnamed banner in a later turn and reread the document,
-with one bounded retry pass. It applies the account, group-landmark and
-view patterns to independently written synthetic labels, including line
-breaks before the address, slugs, suffixes and count badges. The stop and
+buttons under the unnamed banner and Members content under main, each in a
+later turn than its scope, and reread the document. It applies the account,
+group-landmark and view patterns to independently written synthetic labels,
+including line breaks before the address, slugs, suffixes and count badges. The stop and
 retry decisions are skill prose the model interprets, so the fixture cannot
 prove them. It also cannot prove live Chrome names, that Hermes follows the
 instructions or exposes those methods, fits all pages within 40 inspect or
@@ -250,15 +250,16 @@ without retaining labels, addresses, page content or target IDs.
   when a line break precedes it. Reject partial or ambiguous matches and
   matches outside that control. No full accessibility tree, page evaluation,
   console or additional grants.
-- Check the observed Members URL and stable root, the group-specific
+- Check the observed origin, Members path and stable root, the group-specific
   navigation landmark and actual Members content under main. The display
   name **Robotics Game Night - Working Group** differs from the slug
   `boardgamenightwg`. A navigation link cannot prove the active group.
   A new target's initial `about:blank` allows one extra document read that
-  is not a pass. Missing controls during initial load allow just one more
-  pass with a fresh document and fresh node IDs on the same target. Never
-  repeat a probe after a wrong URL or group, conflict, challenge or tool
-  error.
+  is not a pass. Missing controls or Members content during initial load
+  allow just one more pass with a fresh document and fresh node IDs on the
+  same target. A query or fragment alone does not change the origin or
+  path. Never repeat a probe after a wrong origin, path or group, a wrong
+  or ambiguous view, conflict, challenge or tool error.
 - Check each unfiltered view independently, including the selected pending
   tab, visible email/status columns, stable contiguous page ranges, totals
   and explicit empty states. Confirm the scoped responses fit the tool and

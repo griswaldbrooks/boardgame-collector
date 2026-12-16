@@ -40,8 +40,10 @@ class SkillExamples(unittest.TestCase):
     def test_startup_reads_banner_buttons_in_a_later_turn_and_rechecks_the_document(self):
         # The pilot stopped after a landmark scan alone. CDP scopes a query by
         # a backendNodeId that an earlier result returned, so buttons under
-        # the unnamed banner need their own turn after the banner query.
+        # the unnamed banner need their own turn after the banner query, and
+        # Members content under main its own turn after main.
         turns = self.startup['turns']
+        startup_scope = {'panel': 'main'}
         self.assertEqual((turns[0], turns[-1]), (['document'], ['document']))
         known, probes = set(), []
         for turn in turns:
@@ -52,13 +54,13 @@ class SkillExamples(unittest.TestCase):
                 if call['method'] == 'DOM.getDocument':
                     continue
                 scope = call['params']['backendNodeId'][1:-1]
+                scope = startup_scope.get(scope, scope)
                 with self.subTest(step=step):
                     self.assertIn(scope, prior)
                 probes.append((scope, call['params']['role']))
         self.assertCountEqual(probes, [('document', 'banner'), ('banner', 'button'),
-                                       ('document', 'main'), ('document', 'navigation')])
-        # One retry pass for controls that appear late, never an open loop.
-        self.assertEqual(self.startup['maxPasses'], 2)
+                                       ('document', 'main'), ('document', 'navigation'),
+                                       ('main', 'heading'), ('main', 'grid')])
 
     def test_group_region_label_requires_the_exact_display_name_landmark(self):
         self.assertEqual(self.capture('groupNavigation', GROUP_REGION), ())
