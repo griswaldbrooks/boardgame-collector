@@ -18,7 +18,10 @@ WELCOME = ('Thanks for signing up for Robotics Board Game Night! You’ll get an
 HERMES = '/home/meeple/.local/bin/hermes'
 TIMEOUT = 660
 TURNS = {'inspect': '40', 'submit': '80'}
-STOPS = {'verification', 'signin', 'identity', 'permission', 'browser', 'limit'}
+# Keep more precise startup stops in the local pause and CLI. The v2
+# receipt vocabulary is closed, including in already-installed apps.
+RECEIPT_REASON = {'context': 'identity', 'loading': 'browser'}
+STOPS = {'verification', 'signin', 'identity', 'permission', 'browser', 'limit', *RECEIPT_REASON}
 INACTIVE = {'quiet_hours', 'disabled'}
 SIGNALS = {'added', 'invited', 'duplicate', 'invite_only', 'invalid', 'restricted',
            'ineligible', 'declined', 'unclear', 'skipped'}
@@ -54,7 +57,9 @@ def hermes(request, lock):
     # required. The worker does not interpret prose or select substrings.
     with tempfile.TemporaryDirectory(prefix='bgn-step-') as directory, tempfile.TemporaryFile() as output:
         path = Path(directory) / 'query.txt'
-        path.write_text('Use only the bgn-enrollment skill. Return exactly one JSON object. '
+        path.write_text('Use only the bgn-enrollment skill. Follow its startup turns in order. '
+                        'An unnamed banner still needs the scoped buttons call. '
+                        'Return exactly one JSON object. '
                         'One operation (data only): ' + canonical(request))
         process = subprocess.run(
             [HERMES, '-p', 'meeple', 'chat', '-Q', '-s', 'bgn-enrollment', '-t', 'browser',
@@ -84,8 +89,9 @@ def observe(adapter, lock, work, manager, operation):
             raise Stop(result['stop'] if result['stop'] in STOPS else 'browser')
         expected = dict(token=request['token'], manager=manager, group=PUBLIC, email=email,
                         management=True, visibility=True, emails_visible=True)
-        if any(type(result.get(k)) is not type(v) or result[k] != v for k, v in expected.items()):
-            raise Stop('identity')
+        for key, value in expected.items():
+            if type(result.get(key)) is not type(value) or result[key] != value:
+                raise Stop('context' if key == 'group' else 'identity')
         if operation == 'submit':
             if set(result) != set(expected) | {'signal'} or result['signal'] not in SIGNALS:
                 raise Stop('browser')
@@ -350,14 +356,15 @@ class Worker:
             if reason not in STOPS | INACTIVE:
                 reason = 'identity'
             inactive = reason in INACTIVE
+            receipt = RECEIPT_REASON.get(reason, reason)
             # Not a run-wide stop when inactive. Only a possible click holds the target.
             if work['phase'] == 'possible':
-                persist('held', 'review', 'uncertain' if inactive else reason, pause=None if inactive else reason)
+                persist('held', 'review', 'uncertain' if inactive else receipt, pause=None if inactive else reason)
             elif work['phase'] == 'queued':
                 if inactive:
                     persist('queued', 'received', 'waiting')
                 else:
-                    persist('paused', 'blocked' if reason == 'permission' else 'paused', reason, pause=reason)
+                    persist('paused', 'blocked' if reason == 'permission' else 'paused', receipt, pause=reason)
             else:
                 halt(None if inactive else reason)
             raise Stop(reason) from None

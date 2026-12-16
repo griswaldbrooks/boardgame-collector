@@ -1,7 +1,7 @@
-"""Apply the skill's published CDP templates and label patterns to synthetic data.
+"""Apply the skill's published CDP turns, templates and label patterns to synthetic data.
 
-The JSON block in SKILL.md is the owned call-template contract the model copies
-into `browser_cdp` calls. The label cases below are independently specified
+The JSON plans in SKILL.md specify the order and arguments of the model's
+`browser_cdp` calls. The label cases below are independently specified
 synthetic examples of the operator-confirmed English shapes: the account button
 `Google Account: <display name> (<address>)`, with any whitespace before the
 final address, and navigation labels that may carry a count badge. Static
@@ -14,24 +14,107 @@ import unittest
 
 
 MANAGER = 'manager@example.invalid'
+ACCOUNT = f'Google Account: Example Manager  \n({MANAGER})'
+GROUP_REGION = 'Robotics Game Night - Working Group navigation links'
 
 
 def published():
     skill = Path(__file__).parent / 'skills/bgn-enrollment/SKILL.md'
     blocks = re.findall(r'^```json\n(.*?)\n```', skill.read_text(), re.M | re.S)
-    plan, = [example for example in map(json.loads, blocks) if 'create' in example]
-    return plan
+    examples = list(map(json.loads, blocks))
+    plan, = [example for example in examples if 'create' in example]
+    startup, = [example['startup'] for example in examples if 'startup' in example]
+    return plan, startup
 
 
 class SkillExamples(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.plan = published()
+        cls.plan, cls.startup = published()
         cls.labels = cls.plan['labels']
 
     def capture(self, kind, name):
         match = re.fullmatch(self.labels[kind], name)
         return match and match.groups()
+
+    def replay(self, *pages):
+        """Resolve each turn against a synthetic CDP scope, never a browser.
+
+        The fixture exposes identical landmarks with or without an account
+        button. Only a dependent query using the banner's backend ID can
+        distinguish them. Replaced documents have disjoint node IDs.
+        """
+        probes = []
+        for i in range(self.startup['maxPasses']):
+            page = pages[i]
+            root = page.get('root', 100)
+            banner = root + 7
+            # Key by (backendNodeId, role). Names are complete AX name values.
+            regions = page.get('groups', [GROUP_REGION])
+            scopes = {
+                (root, 'banner'): [(banner, '')],
+                (root, 'main'): [(root + 9, '')],
+                (root, 'navigation'): [(root + 11, 'Menu'), (root + 12, ''), (root + 13, 'Other')] + [
+                    (root + 14 + j, name) for j, name in enumerate(regions)],
+                (root + 11, 'link'): [(root + 21, 'Robotics Game Night - Working Group')],
+                (banner, 'button'): [(root + 31, 'Help')] + [
+                    (root + 32 + j, name) for j, name in enumerate(page.get('accounts', [ACCOUNT]))],
+            }
+            ids, names, roots = {}, {}, []
+            for turn in self.startup['turns']:
+                # No call may depend on another result from the same turn.
+                prior = ids.copy()
+                for step in turn:
+                    call = self.plan[step]
+                    if call['method'] == 'DOM.getDocument':
+                        ids[step] = page.get('end_root', root) if roots else root
+                        roots.append(ids[step])
+                        continue
+                    params = call['params']
+                    scope = prior[params['backendNodeId'][1:-1]]
+                    probe = (scope, params['role'])
+                    probes.append(probe)
+                    nodes = scopes[probe]
+                    if len(nodes) == 1:
+                        ids[step] = nodes[0][0]
+                    names[step] = [name for _, name in nodes]
+            accounts = [n for n in names['buttons'] if n.startswith('Google Account') or '@' in n]
+            if accounts and [self.capture('account', n) for n in accounts] != [(MANAGER,)]:
+                return self.startup['badAccount'], probes
+            groups = [n for n in names['navigation'] if self.capture('groupNavigation', n) is not None]
+            if regions and len(groups) != 1:
+                return self.startup['badGroup'], probes
+            if groups and accounts and 'main' in ids and roots == [root, root]:
+                return 'ready for view checks', probes
+        return self.startup['unsettled'], probes
+
+    def test_unnamed_banner_needs_a_scoped_button_read_even_on_a_ready_page(self):
+        expected = [(100, 'banner'), (107, 'button'), (100, 'main'), (100, 'navigation')]
+        self.assertEqual(self.replay({}), ('ready for view checks', expected))
+        # Only the button response changes. A landmark-only read cannot tell.
+        missing = dict(accounts=[])
+        self.assertEqual(self.replay(missing, {}), ('ready for view checks', expected * 2))
+        self.assertEqual(self.replay(missing, missing), ('loading', expected * 2))
+
+    def test_document_replacement_invalidates_even_a_matching_button(self):
+        replaced = dict(end_root=200)
+        self.assertEqual(self.replay(replaced, dict(root=200, accounts=[]))[0], 'loading')
+        state, probes = self.replay(replaced, dict(root=200))
+        self.assertEqual(state, 'ready for view checks')
+        self.assertEqual(probes[-4:], [(200, 'banner'), (207, 'button'), (200, 'main'), (200, 'navigation')])
+
+    def test_conflicts_cannot_be_retried_into_a_match(self):
+        # The matching link in the menu never proves the active group.
+        link_only = dict(groups=[])
+        self.assertEqual(self.replay(link_only, link_only)[0], 'loading')
+        for regions in (['Other Club navigation links'], ['boardgamenightwg navigation links'],
+                        [GROUP_REGION + ' extra'], [GROUP_REGION.lower()], [GROUP_REGION, GROUP_REGION]):
+            with self.subTest(regions=regions):
+                self.assertEqual(self.replay(dict(groups=regions))[0], 'context')
+        for labels in ([ACCOUNT.replace('manager@', 'manager+tag@')], [ACCOUNT, ACCOUNT],
+                       [ACCOUNT, 'other@example.invalid'], ['Google Account: Example']):
+            with self.subTest(labels=labels):
+                self.assertEqual(self.replay(dict(accounts=labels))[0], 'identity')
 
     def test_account_label_captures_exact_final_address(self):
         # The v0.3.10 pilot label had the address inside a longer name.
@@ -95,7 +178,8 @@ class SkillExamples(unittest.TestCase):
         self.assertEqual(calls.pop('create'), {'method': 'Target.createTarget', 'params': {'url': '<url>'}})
         self.assertEqual(calls.pop('close'),
                          {'method': 'Target.closeTarget', 'params': {'targetId': '<target>'}})
-        self.assertEqual(calls.pop('document')['params'], {'depth': 0})
+        self.assertEqual(calls.pop('document'), {'target_id': '<target>', 'method': 'DOM.getDocument',
+                                                 'params': {'depth': 0}})
         for step, call in calls.items():
             with self.subTest(step=step):
                 self.assertEqual(call['target_id'], '<target>')

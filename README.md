@@ -134,8 +134,8 @@ or outcome-mutation endpoint exists.
 
 ## Packaging and design
 
-Version **0.3.11** corrects Meeple's manager check, list lookups and tab cleanup.
-See the [release notes](docs/releases/v0.3.11.md). Merging this version bump triggers the
+Version **0.3.12** updates Meeple's startup checks for the account and active group.
+See the [release notes](docs/releases/v0.3.12.md). Merging this version bump triggers the
 existing signed-release workflow, so merge/release remains an owner gate.
 Release pipeline, package identity and signer continuity remain in
 [ADR 0006](docs/adr/0006-release-pipeline.md) and
