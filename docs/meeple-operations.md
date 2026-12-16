@@ -203,13 +203,19 @@ Set `enrollment` to `"enabled"` in the private config only at this stage.
 Selection binds one eligible original target in SQLite, even within a batch.
 Only a confirmed add, invitation or join after the pilot's own submission can
 promote the worker. Check the actual result against both complete lists and
-the phone's Signup receipts → Refresh outcomes. If the pilot closed with no
-possible submission, for example Already a member, Already invited or
-Invitation inactive, `pilot` accepts one new explicitly chosen queued signup.
-Each replacement needs separate authorization, keeps the earlier receipt and
-audit history and is never automatic. A failed, uncertain or other result
-after a possible click cannot promote or be replaced. Restrict work to
-reconciliation. Do not clear the selection or edit the database.
+the phone's Signup receipts → Refresh outcomes. If the pilot verifiably made
+no change, `pilot` accepts one new explicitly chosen queued signup. That
+covers a result found before any click (Already a member, Already invited,
+Invitation inactive), a withdrawal before any click, and a definite Google
+refusal confirmed by a complete read-back (Failed, Invitation needed, or an
+existing-member duplicate). A click, a missing match or a model claim alone
+proves nothing. An uncertain or unattributed pilot stays locked until private
+reconciliation records positive evidence of no change (`already_member`,
+`invitation_required` or `blocked`). Each replacement needs separate
+authorization, keeps the earlier receipt, attempt and audit history, never
+resubmits that address and is never automatic. A no-change result never
+promotes, and an active stop blocks replacement. Do not clear the selection
+or edit the database.
 
 Only after comparing a confirmed pilot with the phone and reviewing all queued
 approvals for withdrawals, enable normal processing once.
@@ -230,11 +236,15 @@ config or absent selection cannot invoke Hermes.
 
 A per-address result affects only that signup: a rejection, existing member,
 invitation, pending invitation, unclear response or incomplete read-back.
-An uncertain signup stays held for recheck while others continue. On sign-in,
+If the address appears between inspection and submission, the skill skips the
+click. Read-back reports what it finds with attribution unconfirmed (Member
+found, or a pending invitation under review). An uncertain signup stays held
+for recheck while others continue. On sign-in,
 human verification, identity drift, permission, UI, limit or interruption,
 **stop**. Leave the rest queued. Never bypass or retry a challenge.
 Quiet hours or a disabled config end the run without a stop. An unclicked
-signup returns to the queue and a possible click is held as uncertain. Disable the timer while resolving the problem. Verify privately
+signup returns to the queue and a possible click is held as uncertain.
+Disable the timer while resolving the problem. Verify privately
 that no browser operation remains active. After actual human resolution,
 `resume` clears the run-wide stop. Only a preflight with no possible click can
 return to the write queue. A possible submission remains held. Recheck the
@@ -253,8 +263,8 @@ systemctl --user disable --now "meeple-enrollment@$SHA.timer"
 These are separate remedies. Run only the applicable command. If read-back
 remains unclear, a manager may privately inspect both complete lists and
 record bounded non-identifying evidence with the original IDs. Use the
-appropriate legacy outcome code and supply `--added-at` only for a known
-actual addition time. Never treat receipt or verification time as that date.
+appropriate legacy outcome code. Use `added` if the attempt may have caused
+the membership. Supply `--added-at` only for a known actual addition time. Never treat receipt or verification time as that date.
 
 ```sh
 /usr/bin/python3 -B "$RX" --data "$D" set "$JOB" "$ITEM" already_member --reconcile --evidence-file "$PRIVATE_EVIDENCE"

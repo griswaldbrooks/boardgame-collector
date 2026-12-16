@@ -20,9 +20,14 @@ TIMEOUT = 660
 STOPS = {'verification', 'signin', 'identity', 'permission', 'browser', 'limit'}
 INACTIVE = {'quiet_hours', 'disabled'}
 SIGNALS = {'added', 'invited', 'duplicate', 'invite_only', 'invalid', 'restricted',
-           'ineligible', 'declined', 'unclear'}
+           'ineligible', 'declined', 'unclear', 'skipped'}
 MEMBERSHIP = {'added', 'already_member', 'member_found', 'joined'}
 CONFIRMED = {'added', 'invited', 'joined'}
+# Definite Google refusals confirmed by a complete read-back, and operator
+# attestations, that establish an attempt changed nothing.
+UNCHANGED = {('failed', 'invalid'), ('failed', 'restricted'), ('failed', 'ineligible'),
+             ('failed', 'declined'), ('invitation_required', 'unsent'), ('already_member', 'duplicate')}
+ATTESTED_UNCHANGED = {'already_member', 'invitation_required', 'blocked'}
 MAX_RECHECKS = 3
 
 
@@ -130,6 +135,8 @@ def classify(work, seen):
             return 'already_invited', 'pending'
         if signal == 'invited':
             return 'invited', 'sent'
+        if signal == 'skipped':
+            return 'review', 'invitation_found'
         return 'review', 'uncertain' if signal in (None, 'unclear') else 'conflict'
     if work['membership_at'] is not None or work['status'] in MEMBERSHIP:
         return 'review', 'left'
@@ -142,11 +149,24 @@ def classify(work, seen):
         return 'invitation_required', 'unsent'
     if signal in ('invalid', 'restricted', 'ineligible', 'declined'):
         return 'failed', signal
+    if signal == 'skipped':
+        return 'review', 'conflict'
     if work['attempt']:
         return 'review', 'uncertain'
     if work['phase'] != 'queued':
         return 'review', 'left' if work['prior_member'] else 'history'
     return None
+
+
+def unchanged(work):
+    """A pilot whose settled result verifiably made no change in Google."""
+    if not work['attempt']:
+        return work['phase'] == 'closed' or work['reason'] == 'withdrawn'
+    if work['phase'] != 'closed':
+        return False
+    if work['reason'] == 'attested':
+        return work['status'] in ATTESTED_UNCHANGED
+    return (work['status'], work['reason']) in UNCHANGED
 
 
 def get_work(db, owner, target):
@@ -229,11 +249,10 @@ class Worker:
                 db.execute('INSERT INTO control(id,owner,manager,pilot_job,pilot_record) VALUES(1,?,?,?,?)',
                            (owner, manager, job, item))
                 return
-            # Replace only a pilot whose settled result made no change.
             ctl = self.control(db)
-            previous = db.execute('SELECT phase,attempt FROM enrollment WHERE owner=? AND job=? AND record=?',
+            previous = db.execute('SELECT * FROM enrollment WHERE owner=? AND job=? AND record=?',
                                   (owner, ctl['pilot_job'], ctl['pilot_record'])).fetchone()
-            if ctl['normal'] or not previous or previous['phase'] != 'closed' or previous['attempt']:
+            if ctl['normal'] or not previous or not unchanged(previous):
                 raise Stop('pilot_unavailable')
             db.execute('UPDATE control SET pilot_job=?, pilot_record=? WHERE id=1', (job, item))
 

@@ -17,6 +17,7 @@ export const outcomes = {
     "withdrawn",
     "checking",
     "uncertain",
+    "invitation_found",
     "history",
     "incomplete",
     "conflict",
@@ -63,6 +64,8 @@ export const reasons = {
     "Check in progress or interrupted. Check the worker if this persists.",
   uncertain:
     "The change may have gone through. Check both lists. Meeple won’t submit again.",
+  invitation_found:
+    "A pending invitation was found. Who sent it is unconfirmed.",
   history:
     "Earlier work needs reconciliation with the private ledger. No automatic add.",
   incomplete: "Meeple couldn’t check both lists.",

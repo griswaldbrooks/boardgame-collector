@@ -275,6 +275,38 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual([self.read(i)['status'] for i in range(3)],
                          ['already_member', 'invited', 'already_member'])
 
+    def test_pilot_replaced_only_after_verified_no_change_never_resubmitted(self):
+        self.start(5)
+        with self.assertRaisesRegex(e.Stop, 'verification'):
+            self.run_steps('verification')
+        self.worker.withdraw(self.job, ITEM)
+        with self.assertRaisesRegex(e.Stop, 'verification'):
+            self.worker.pilot(self.job, '2'*64)
+        self.worker.resume()
+        self.worker.pilot(self.job, '2'*64)
+        self.run_steps('absent', 'invalid', 'absent')
+        self.assertEqual((self.read(1)['status'], self.read(1)['reason']), ('failed', 'invalid'))
+        with self.assertRaisesRegex(e.Stop, 'pilot_unconfirmed'):
+            self.worker.promote()
+        self.worker.pilot(self.job, '3'*64)
+        self.run_steps('absent', 'skipped', 'member')
+        self.assertEqual((self.read(2)['status'], self.read(2)['reason']), ('member_found', 'unattributed'))
+        with self.assertRaisesRegex(e.Stop, 'pilot_unavailable'):
+            self.worker.pilot(self.job, '4'*64)
+        self.store.set_outcome(self.job, '3'*64, 'already_member', 'Synthetic prior member', reconcile=True)
+        self.worker.pilot(self.job, '4'*64)
+        self.run_steps('absent', 'skipped', 'pending')
+        self.assertEqual((self.read(3)['status'], self.read(3)['reason']), ('review', 'invitation_found'))
+        self.assertIsNotNone(self.read(3)['attempt'])
+        with self.assertRaisesRegex(e.Stop, 'pilot_unavailable'):
+            self.worker.pilot(self.job, '5'*64)
+        with self.assertRaisesRegex(e.Stop, 'pilot_unconfirmed'):
+            self.worker.promote()
+        self.worker.run()
+        self.assertEqual(self.calls.count('submit'), 3)
+        self.assertEqual((self.read()['reason'], self.read()['attempt']), ('withdrawn', None))
+        self.assertEqual(self.read(4)['phase'], 'queued')
+
     def test_per_address_results_do_not_stop_other_signups(self):
         self.start(4)
         self.run_steps('absent', 'added', 'member')
@@ -296,6 +328,7 @@ class WorkerTests(unittest.TestCase):
             (['absent', 'invite_only', 'absent'], 'invitation_required'),
             (['absent', 'added', 'absent'], 'review'),
             (['absent', 'unclear', 'member'], 'member_found'),
+            (['absent', 'skipped', 'absent'], 'review'),
             (['absent', 'added', 'pending'], 'review'),
         ]
         for n, (steps, expected) in enumerate(cases):
