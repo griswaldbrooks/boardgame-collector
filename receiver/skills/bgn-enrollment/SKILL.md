@@ -16,8 +16,9 @@ Use CDP only for the ordinary visible UI. No shell, scripts, page evaluation, De
 At **any** point, including during or after a possible click, stop all page work immediately on a stop condition. Only owned-tab cleanup may follow. Never seek an exception, grant or wait for approval, retry, or treat a tool approval as consent to enroll. Return just one JSON object with one `stop` code.
 
 - Any human check or CAPTCHA takes priority (`verification`). Use `signin` for sign-in, `permission` only for a visible Google manager access denial and `limit` for a throttle.
-- Use `context` for wrong or ambiguous origin, group or active view and `identity` for conflicting, ambiguous or unrecognized account evidence. Never keep sampling to find a better match.
-- Only the bounded startup below may check again for controls still absent. Exhaustion means `loading` (readiness unproven). Never diagnose a mismatch from an empty landmark name or an unqueried control.
+- Use `context` for a wrong or ambiguous origin or group at any point, a wrong or ambiguous initial **Members** view at startup, or loss of the verified group. Use `identity` for conflicting, ambiguous or unrecognized account evidence or loss of the verified account. Never keep sampling to find a better match.
+- After startup, with account and group still verified, an ambiguous list subview, pagination or control makes only that lookup incomplete (see the scope checks below). Never submit on it.
+- Only the bounded startup below may look again: one initial `about:blank` read and one more pass for controls still absent. Exhaustion means `loading` (readiness unproven). Never diagnose a mismatch from an empty landmark name or an unqueried control.
 - Use `browser` for tool errors, Hermes approval requests or denials, unknown target, truncated results, changed controls, unsafe input, missing capability or any other browser problem. Never infer a specific cause.
 
 ## Startup on the new tab
@@ -30,13 +31,12 @@ Use this plan with the templates below. Each inner array is one turn of separate
 {
   "startup": {
     "turns": [["document"], ["banner"], ["buttons", "main", "navigation"], ["document"]],
-    "maxPasses": 2,
-    "unsettled": "loading",
-    "badGroup": "context",
-    "badAccount": "identity"
+    "maxPasses": 2
   }
 }
 ```
+
+The first `document` after `create` may still show exactly `about:blank`, the new target's initial page. Then read `document` once more in the next turn. That blank observation happens at most once per operation and is not a pass. A canonical result starts pass 1. Still `about:blank` means `{"stop":"loading"}`. Any other URL is never treated as blank.
 
 1. From `document` require `result.root.documentURL` exactly `https://groups.google.com/g/boardgamenightwg/members`. Use the numeric `result.root.backendNodeId` for this pass.
 2. Query `banner` alone on that document. A single visible, non-ignored `role.value` of `banner` with **empty** `name.value` is valid. Its children are still unread. Take its numeric `backendDOMNodeId` from `result.nodes`. **Call `buttons` next** with that number as `params.backendNodeId`. Never require a named banner, use its child IDs or conclude anything about the account from a landmark scan.
@@ -45,7 +45,7 @@ Use this plan with the templates below. Each inner array is one turn of separate
 
 Check all results already received for stops first. A wrong URL, conflicting group or account, challenge, tool error or other stop overrides missing evidence immediately. Skip dependent calls whose scope is missing.
 
-Only during initial load, allow one more pass for the new target's initial `about:blank` (document check only), a still-busy or absent region, absent account button or same-URL document replacement. Discard **all** IDs except the target and start at a fresh `document`. Never refresh, navigate, sleep, reopen or combine passes. A second unsettled pass means `{"stop":"loading"}`. After startup, loss of verified context or identity stops immediately, with no loading retry.
+Only during initial load, allow one more pass for a still-busy or absent region, absent account button or same-URL document replacement. A wrong URL or group, a conflict, a challenge or any other stop is never blank or retryable. Discard **all** IDs except the target and start at a fresh `document`. Never refresh, navigate, sleep, reopen or combine passes. A second unsettled pass means `{"stop":"loading"}`. After startup, loss of the verified group (`context`), account (`identity`) or target (`browser`) stops immediately, with no loading retry.
 
 ## One tab per operation
 
@@ -91,7 +91,7 @@ Send each `browser_cdp` template as its own call. Replace `<url>` with the fixed
 
 1. Use only the tab created at startup. For `close`, send the saved string in `params.targetId` at browser level and require both call success and `result.success` true.
 2. Bind **every** page call to this immutable `target_id`. Use document `root.backendNodeId` for `<document>` and an AX result's `backendDOMNodeId` for its subtree, as numbers. Never use AX `nodeId` strings as DOM IDs. `<panel>` is the selected `tabpanel` result when present, otherwise `<main>`. `<pager>` is the single `pagerNav` or `pagerGroup` result holding this list's range and page buttons. `<range>` is the single `range` result in that pager and `<notice>` each `pageAlert`, `pageStatus`, `dialogAlert` or `dialogStatus` result. Status and alert regions take no name from their content, so their `name.value` is often empty: their text is the non-ignored `rangeText` or `noticeText` results' `name.value` joined in order with single spaces. A labelled lookup succeeds only when exactly one non-ignored result fully matches its pattern. No match or several matches leave that lookup unknown. Click only a match without `disabled` true.
-3. Before each interaction check `document`, `navigation` under the saved root and `buttons` under the saved banner together. Require the same root, exact HTTPS origin and group path in `root.documentURL`, verified group landmark, active view and same verified account label. Reuse IDs only while root, URL, view and dialog are unchanged. After an expected transition, reacquire document → banner → buttons, main and navigation in the new scope and verify the resulting URL and view. Immediately before a write repeat these checks afresh, never from reuse. Stop on unexpected change or uncertainty.
+3. Before each interaction check `document`, `navigation` under the saved root and `buttons` under the saved banner together. Require the same root, exact HTTPS origin and group path in `root.documentURL`, verified group landmark, active view and same verified account label. Reuse IDs only while root, URL, view and dialog are unchanged. After an expected transition, reacquire document → banner → buttons, main and navigation in the new scope and verify the resulting URL and view. Immediately before a write repeat these checks afresh, never from reuse. Stop on any unexpected change or uncertainty of root, origin, group or account. An unverified list subview after an expected transition leaves that lookup incomplete.
 4. Click a verified control only after the context check: `DOM.getBoxModel` with its `backendNodeId`, then `Input.dispatchMouseEvent` `mousePressed` and then `mouseReleased` as separate calls (left button, clickCount 1 at its unobscured center in viewport CSS pixels).
 5. Hermes ends inspect after 40 model turns and submit after 80, each within 600 seconds. A hard limit skips cleanup, can leave the tab open and the worker treats it as `browser`. Keep the last 4 turns on inspect, or 6 on submit, and 90 seconds in reserve, including during startup. Allow up to four turns for a submit response, one for close and one for the final answer. Group independent reads in one turn where supported. Never group dependent or ordered calls, including a query needing an earlier result's ID, press then release, typing after focus, or a read with the click it must follow. Before any step that would enter the reserve, stop page work, close and report `{"stop":"browser"}` unless a higher priority stop applies or only list coverage is incomplete on inspect.
 6. Before returning **any** result, including skipped, incomplete, every handled stop and tool error, issue close once for the saved ID via browser-level `Target.closeTarget`. This is the sole exception to stopping. Never follow a redirect for cleanup, switch targets, approve a prompt or try another close. If close fails or is uncertain, preserve any existing stop (especially verification), otherwise return `{"stop":"browser"}`. Never reopen, repeat a click or infer its outcome from cleanup.

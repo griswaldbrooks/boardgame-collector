@@ -60,11 +60,13 @@ restart. Python uses synthetic SQLite, mocked Hermes and fake browser results
 including verification and a kill between dispatch and read-back. Never send
 synthetic records to a production database or Google. The integration tests
 cannot establish the actual grants, model behavior, Chrome state or delivery.
-The Python skill fixture runs the published startup turns and role filters
-against synthetic scopes. The same unnamed banner can have a ready account
-button or one that appears later. Tests also cover document replacement,
-conflicting evidence, line breaks before the address and count badges.
-These fixtures cannot prove live Chrome names, that Hermes follows the
+The Python skill fixture checks that the published startup turns query
+buttons under the unnamed banner in a later turn and reread the document,
+with one bounded retry pass. It applies the account, group-landmark and
+view patterns to independently written synthetic labels, including line
+breaks before the address, slugs, suffixes and count badges. The stop and
+retry decisions are skill prose the model interprets, so the fixture cannot
+prove them. It also cannot prove live Chrome names, that Hermes follows the
 instructions or exposes those methods, fits all pages within 40 inspect or
 80 submit turns and 600 seconds, or closes the tab on every exit.
 
@@ -252,9 +254,11 @@ without retaining labels, addresses, page content or target IDs.
   navigation landmark and actual Members content under main. The display
   name **Robotics Game Night - Working Group** differs from the slug
   `boardgamenightwg`. A navigation link cannot prove the active group.
-  Missing controls during initial load allow just one more pass with a
-  fresh document and fresh node IDs on the same target. Never repeat a
-  probe after a conflict, challenge or tool error.
+  A new target's initial `about:blank` allows one extra document read that
+  is not a pass. Missing controls during initial load allow just one more
+  pass with a fresh document and fresh node IDs on the same target. Never
+  repeat a probe after a wrong URL or group, conflict, challenge or tool
+  error.
 - Check each unfiltered view independently, including the selected pending
   tab, visible email/status columns, stable contiguous page ranges, totals
   and explicit empty states. Confirm the scoped responses fit the tool and
@@ -345,12 +349,14 @@ the same receipt vocabulary.
 
 | Local stop | What to verify privately | Receipt reason |
 | --- | --- | --- |
-| `context` | Origin, group and active view | `identity` |
+| `context` | Origin, group and the initial Members view | `identity` |
 | `identity` | Pinned manager and exact account control | `identity` |
-| `loading` | Required controls and stable document were never established within the bound. The cause is unknown. | `browser` |
+| `loading` | The tab stayed `about:blank`, or required controls and a stable document were never established within the bound. The cause is unknown. | `browser` |
 
-These are run-wide stops. An incomplete list after successful startup is
-a separate per-address inspection result.
+These are run-wide stops. After successful startup, an ambiguous list
+view, pagination or control with account and group still verified is an
+incomplete per-address inspection and never submits. Losing the verified
+account, group or tab, or a verification challenge, still stops the run.
 
 A per-address result affects only that signup: a rejection, existing member,
 invitation, pending invitation, unclear response or incomplete read-back.

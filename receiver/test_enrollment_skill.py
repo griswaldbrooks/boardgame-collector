@@ -1,11 +1,12 @@
-"""Apply the skill's published CDP turns, templates and label patterns to synthetic data.
+"""Check the skill's published CDP turns, templates and label patterns on synthetic data.
 
 The JSON plans in SKILL.md specify the order and arguments of the model's
 `browser_cdp` calls. The label cases below are independently specified
 synthetic examples of the operator-confirmed English shapes: the account button
 `Google Account: <display name> (<address>)`, with any whitespace before the
-final address, and navigation labels that may carry a count badge. Static
-fixtures cannot prove live Chrome names, model behavior, budget fit or cleanup.
+final address, the group's navigation landmark, and navigation labels that may
+carry a count badge. The stop decisions are prose the model interprets, so
+these fixtures cannot prove them, live Chrome names, budget fit or cleanup.
 """
 import json
 from pathlib import Path
@@ -14,7 +15,6 @@ import unittest
 
 
 MANAGER = 'manager@example.invalid'
-ACCOUNT = f'Google Account: Example Manager  \n({MANAGER})'
 GROUP_REGION = 'Robotics Game Night - Working Group navigation links'
 
 
@@ -37,84 +37,37 @@ class SkillExamples(unittest.TestCase):
         match = re.fullmatch(self.labels[kind], name)
         return match and match.groups()
 
-    def replay(self, *pages):
-        """Resolve each turn against a synthetic CDP scope, never a browser.
+    def test_startup_reads_banner_buttons_in_a_later_turn_and_rechecks_the_document(self):
+        # The pilot stopped after a landmark scan alone. CDP scopes a query by
+        # a backendNodeId that an earlier result returned, so buttons under
+        # the unnamed banner need their own turn after the banner query.
+        turns = self.startup['turns']
+        self.assertEqual((turns[0], turns[-1]), (['document'], ['document']))
+        known, probes = set(), []
+        for turn in turns:
+            prior = set(known)
+            for step in turn:
+                call = self.plan[step]
+                known.add(step)
+                if call['method'] == 'DOM.getDocument':
+                    continue
+                scope = call['params']['backendNodeId'][1:-1]
+                with self.subTest(step=step):
+                    self.assertIn(scope, prior)
+                probes.append((scope, call['params']['role']))
+        self.assertCountEqual(probes, [('document', 'banner'), ('banner', 'button'),
+                                       ('document', 'main'), ('document', 'navigation')])
+        # One retry pass for controls that appear late, never an open loop.
+        self.assertEqual(self.startup['maxPasses'], 2)
 
-        The fixture exposes identical landmarks with or without an account
-        button. Only a dependent query using the banner's backend ID can
-        distinguish them. Replaced documents have disjoint node IDs.
-        """
-        probes = []
-        for i in range(self.startup['maxPasses']):
-            page = pages[i]
-            root = page.get('root', 100)
-            banner = root + 7
-            # Key by (backendNodeId, role). Names are complete AX name values.
-            regions = page.get('groups', [GROUP_REGION])
-            scopes = {
-                (root, 'banner'): [(banner, '')],
-                (root, 'main'): [(root + 9, '')],
-                (root, 'navigation'): [(root + 11, 'Menu'), (root + 12, ''), (root + 13, 'Other')] + [
-                    (root + 14 + j, name) for j, name in enumerate(regions)],
-                (root + 11, 'link'): [(root + 21, 'Robotics Game Night - Working Group')],
-                (banner, 'button'): [(root + 31, 'Help')] + [
-                    (root + 32 + j, name) for j, name in enumerate(page.get('accounts', [ACCOUNT]))],
-            }
-            ids, names, roots = {}, {}, []
-            for turn in self.startup['turns']:
-                # No call may depend on another result from the same turn.
-                prior = ids.copy()
-                for step in turn:
-                    call = self.plan[step]
-                    if call['method'] == 'DOM.getDocument':
-                        ids[step] = page.get('end_root', root) if roots else root
-                        roots.append(ids[step])
-                        continue
-                    params = call['params']
-                    scope = prior[params['backendNodeId'][1:-1]]
-                    probe = (scope, params['role'])
-                    probes.append(probe)
-                    nodes = scopes[probe]
-                    if len(nodes) == 1:
-                        ids[step] = nodes[0][0]
-                    names[step] = [name for _, name in nodes]
-            accounts = [n for n in names['buttons'] if n.startswith('Google Account') or '@' in n]
-            if accounts and [self.capture('account', n) for n in accounts] != [(MANAGER,)]:
-                return self.startup['badAccount'], probes
-            groups = [n for n in names['navigation'] if self.capture('groupNavigation', n) is not None]
-            if regions and len(groups) != 1:
-                return self.startup['badGroup'], probes
-            if groups and accounts and 'main' in ids and roots == [root, root]:
-                return 'ready for view checks', probes
-        return self.startup['unsettled'], probes
-
-    def test_unnamed_banner_needs_a_scoped_button_read_even_on_a_ready_page(self):
-        expected = [(100, 'banner'), (107, 'button'), (100, 'main'), (100, 'navigation')]
-        self.assertEqual(self.replay({}), ('ready for view checks', expected))
-        # Only the button response changes. A landmark-only read cannot tell.
-        missing = dict(accounts=[])
-        self.assertEqual(self.replay(missing, {}), ('ready for view checks', expected * 2))
-        self.assertEqual(self.replay(missing, missing), ('loading', expected * 2))
-
-    def test_document_replacement_invalidates_even_a_matching_button(self):
-        replaced = dict(end_root=200)
-        self.assertEqual(self.replay(replaced, dict(root=200, accounts=[]))[0], 'loading')
-        state, probes = self.replay(replaced, dict(root=200))
-        self.assertEqual(state, 'ready for view checks')
-        self.assertEqual(probes[-4:], [(200, 'banner'), (207, 'button'), (200, 'main'), (200, 'navigation')])
-
-    def test_conflicts_cannot_be_retried_into_a_match(self):
-        # The matching link in the menu never proves the active group.
-        link_only = dict(groups=[])
-        self.assertEqual(self.replay(link_only, link_only)[0], 'loading')
-        for regions in (['Other Club navigation links'], ['boardgamenightwg navigation links'],
-                        [GROUP_REGION + ' extra'], [GROUP_REGION.lower()], [GROUP_REGION, GROUP_REGION]):
-            with self.subTest(regions=regions):
-                self.assertEqual(self.replay(dict(groups=regions))[0], 'context')
-        for labels in ([ACCOUNT.replace('manager@', 'manager+tag@')], [ACCOUNT, ACCOUNT],
-                       [ACCOUNT, 'other@example.invalid'], ['Google Account: Example']):
-            with self.subTest(labels=labels):
-                self.assertEqual(self.replay(dict(accounts=labels))[0], 'identity')
+    def test_group_region_label_requires_the_exact_display_name_landmark(self):
+        self.assertEqual(self.capture('groupNavigation', GROUP_REGION), ())
+        # The display name differs from the slug. A link or substring is no proof.
+        for name in ('', 'Menu', 'Robotics Game Night - Working Group', 'boardgamenightwg navigation links',
+                     'Other Club navigation links', GROUP_REGION + ' extra', ' ' + GROUP_REGION,
+                     GROUP_REGION.lower(), f'{GROUP_REGION} {GROUP_REGION}'):
+            with self.subTest(name=name):
+                self.assertIsNone(self.capture('groupNavigation', name))
 
     def test_account_label_captures_exact_final_address(self):
         # The v0.3.10 pilot label had the address inside a longer name.
