@@ -93,6 +93,9 @@ match is Member found. Membership without attribution is Member
 found. A specific new invitation plus a matching pending entry confirms
 Invited. Invitation needed requires explicit evidence that none was sent.
 Conflicts or insufficient evidence remain under review. Read-only rechecks
-can confirm delayed evidence or membership after invitation. Failure, expiry
+of held work can confirm delayed evidence, and an invitation can become
+Joined on a member match. A recheck never changes another settled result.
+Work held before submission keeps its reason and needs private reconciliation.
+A duplicate alone records no membership observation. Failure, expiry
 and absence cannot authorize another click. The worker cannot guarantee
 Google effects or the accuracy of agent observations independently.

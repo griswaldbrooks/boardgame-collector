@@ -22,7 +22,6 @@ export const outcomes = {
     "conflict",
     "join",
     "left",
-    "disappeared",
     "attested",
     "signin",
     "verification",
@@ -70,7 +69,6 @@ export const reasons = {
   conflict: "The results disagree. Check both lists before taking action.",
   join: "A request to join is waiting in Groups. Check it privately.",
   left: "The person may have left the group. No automatic re-add.",
-  disappeared: "The invitation is no longer visible. No replacement sent.",
   attested: "Recorded by the operator after private review.",
 };
 

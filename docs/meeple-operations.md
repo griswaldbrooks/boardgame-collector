@@ -250,7 +250,12 @@ that no browser operation remains active. After actual human resolution,
 `resume` clears the run-wide stop. Only a preflight with no possible click can
 return to the write queue. A possible submission remains held. Recheck the
 original job and item read-only at most three times, allowing for delayed
-evidence. Withdrawal and mailing list removal are manual, outside
+evidence. Recheck applies only to a held signup or an invitation awaiting a
+join. It never changes a settled result. An invitation becomes Joined only on
+a member match and keeps its invitation history. An interrupted, incomplete or
+changed lookup leaves the receipt as recorded, and a stop pauses the run
+without changing it. A membership match alone never counts as an add or a
+successful pilot. Withdrawal and mailing list removal are manual, outside
 enrollment. The worker has no withdrawal command and never removes a member or
 cancels an invitation. A receipt keeps the recorded add or invite result even
 if membership changes later. A completed action is never retried.
@@ -261,11 +266,17 @@ systemctl --user disable --now "meeple-enrollment@$SHA.timer"
 /usr/bin/python3 -B "$W" --data "$D" --config "$C" recheck "$JOB" "$ITEM"
 ```
 
-These are separate remedies. Run only the applicable command. If read-back
-remains unclear, a manager may privately inspect both complete lists and
+These are separate remedies. Run only the applicable command. A signup held
+before submission (incomplete or conflicting lookup, or a join request) keeps
+its reason and shows No submission made, even after a clean recheck. It never
+returns to the queue, and Meeple never approves join requests. To finish it,
+a manager privately inspects both complete lists, verifies the person's
+consent, makes any change in Google personally and records the actual outcome
+through the reconciliation below. If read-back remains unclear, a manager may privately inspect both complete lists and
 record bounded non-identifying evidence with the original IDs. Use the
 appropriate legacy outcome code. Use `added` if the attempt may have caused
-the membership. Supply `--added-at` only for a known actual addition time. Never treat receipt or verification time as that date.
+the membership. Supply `--added-at` only for a known actual addition time.
+Never treat receipt or verification time as that date.
 
 ```sh
 /usr/bin/python3 -B "$RX" --data "$D" set "$JOB" "$ITEM" already_member --reconcile --evidence-file "$PRIVATE_EVIDENCE"

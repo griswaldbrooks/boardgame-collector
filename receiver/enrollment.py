@@ -117,8 +117,6 @@ def classify(work, seen):
     if seen == 'match':
         if signal in ('invalid', 'restricted', 'ineligible', 'declined', 'invite_only'):
             return 'review', 'conflict'
-        if work['status'] in ('invited', 'already_invited', 'joined'):
-            return 'joined', 'accepted'
         if signal == 'invited':
             return 'member_found', 'unattributed'
         if signal == 'added':
@@ -127,7 +125,7 @@ def classify(work, seen):
             return 'member_found', 'unattributed'
         return 'already_member', 'existing'
     if seen == 'pending':
-        if work['membership_at'] is not None or work['prior_member']:
+        if work['prior_member']:
             return 'review', 'left'
         if not work['attempt']:
             return 'already_invited', 'pending'
@@ -136,10 +134,6 @@ def classify(work, seen):
         if signal == 'skipped':
             return 'review', 'invitation_found'
         return 'review', 'uncertain' if signal in (None, 'unclear') else 'conflict'
-    if work['membership_at'] is not None or work['status'] in MEMBERSHIP:
-        return 'review', 'left'
-    if work['status'] in ('already_invited', 'invited', 'inactive'):
-        return 'review', 'disappeared'
     if signal == 'duplicate':
         # Explicit Google attribution can identify an alternate address.
         return 'already_member', 'duplicate'
@@ -151,6 +145,8 @@ def classify(work, seen):
         return 'review', 'conflict'
     if work['attempt']:
         return 'review', 'uncertain'
+    if work['phase'] == 'held':
+        return 'review', work['reason']
     if work['phase'] != 'queued':
         return 'review', 'left' if work['prior_member'] else 'history'
     return None
@@ -174,14 +170,14 @@ def get_work(db, owner, target):
                       WHERE e.owner=? AND e.target=?''', (owner, target)).fetchone()
 
 
-def record(db, work, phase, status, reason, *, pause=None, attempt=None, signal=None, observed=False):
+def record(db, work, phase, status, reason, *, pause=None, attempt=None, signal=None, observed=False, member=False):
     now = int(time.time())
     at = now if observed else None
     attempt = attempt or work['attempt']
     signal = signal or work['signal']
     owner, target = work['owner'], work['target']
     source = 'browser' if observed else 'worker'
-    membership = at if status in MEMBERSHIP else None
+    membership = at if member and status in MEMBERSHIP else None
     db.execute('''UPDATE enrollment SET phase=?,status=?,reason=?,source=?,revision=revision+1,
                   attempt=?,signal=?,observed_at=COALESCE(?,observed_at),membership_at=COALESCE(?,membership_at)
                   WHERE owner=? AND target=?''',
@@ -281,7 +277,8 @@ class Worker:
                         query += ' AND job=? AND record=?'
                         args.extend((ctl['pilot_job'], ctl['pilot_record']))
                     if recheck:
-                        query += " AND job=? AND record=? AND phase IN ('closed','held') AND rechecks<?"
+                        query += (" AND job=? AND record=? AND (phase='held' OR (phase='closed'"
+                                  " AND status IN ('invited','already_invited'))) AND rechecks<?")
                         args.extend((*recheck, MAX_RECHECKS))
                     else:
                         query += " AND phase IN ('queued','historical') AND attempt IS NULL"
@@ -321,9 +318,20 @@ class Worker:
                 record(db, work, *args, **kwargs)
                 return get_work(db, work['owner'], work['target'])
 
+        def halt(pause):
+            with self.store.connect() as db:
+                db.execute('UPDATE control SET pause=?, active=? WHERE id=1',
+                           (pause, work['target'] if pause else None))
+
         try:
             seen = inspect()
-            outcome = classify(work, seen)
+            if work['phase'] == 'closed':
+                if seen != 'match':
+                    halt(None)
+                    return
+                outcome = 'joined', 'accepted'
+            else:
+                outcome = classify(work, seen)
             if outcome is None:
                 ready()
                 work = persist('possible', 'review', 'uncertain', attempt=uuid.uuid4().hex,
@@ -334,25 +342,23 @@ class Worker:
                 seen = inspect()
                 outcome = classify(work, seen)
             status, reason = outcome
-            persist('held' if status == 'review' else 'closed', status, reason, observed=True)
+            persist('held' if status == 'review' else 'closed', status, reason, observed=True,
+                    member=seen == 'match')
         except Stop as error:
             reason = str(error)
             if reason not in STOPS | INACTIVE:
                 reason = 'identity'
-            clicked = work['phase'] == 'possible'
-            if reason in INACTIVE:
-                # Not a run-wide stop. Only a possible click holds the target.
-                if clicked:
-                    persist('held', 'review', 'uncertain')
-                elif work['phase'] == 'queued':
+            inactive = reason in INACTIVE
+            # Not a run-wide stop when inactive. Only a possible click holds the target.
+            if work['phase'] == 'possible':
+                persist('held', 'review', 'uncertain' if inactive else reason, pause=None if inactive else reason)
+            elif work['phase'] == 'queued':
+                if inactive:
                     persist('queued', 'received', 'waiting')
                 else:
-                    with self.store.connect() as db:
-                        db.execute('UPDATE control SET pause=NULL, active=NULL WHERE id=1')
-            elif work['phase'] == 'queued' and not work['attempt']:
-                persist('paused', 'blocked' if reason == 'permission' else 'paused', reason, pause=reason)
+                    persist('paused', 'blocked' if reason == 'permission' else 'paused', reason, pause=reason)
             else:
-                persist('held', 'review', reason, pause=reason)
+                halt(None if inactive else reason)
             raise Stop(reason) from None
 
 

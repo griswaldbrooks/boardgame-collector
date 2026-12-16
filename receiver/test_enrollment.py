@@ -169,8 +169,9 @@ class WorkerTests(unittest.TestCase):
         self.worker.run()
         self.run_steps('member', check=True)
         self.assertEqual(self.read()['status'], 'joined')
-        self.run_steps('absent', check=True)
-        self.assertEqual(self.read()['reason'], 'left')
+        with self.assertRaisesRegex(e.Stop, 'recheck_unavailable'):
+            self.worker.run((self.job, ITEM))
+        self.assertEqual(self.read()['status'], 'joined')
         self.store.set_outcome(self.job, ITEM, 'already_member', 'Synthetic observation', reconcile=True)
         self.assertEqual(self.read()['source'], 'operator')
         self.assertIsInstance(self.read()['verified_at'], int)
@@ -194,7 +195,6 @@ class WorkerTests(unittest.TestCase):
         self.run_steps('absent', check=True)
         self.run_steps('member', check=True)
         self.assertEqual(self.read()['status'], 'member_found')
-        self.run_steps('absent', check=True)
         with self.assertRaisesRegex(e.Stop, 'recheck_unavailable'):
             self.worker.run((self.job, ITEM))
         self.assertEqual(self.calls.count('submit'), 1)
@@ -319,6 +319,62 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(self.control(), {'pause': None, 'active': None})
         self.worker.run()
         self.assertEqual(self.calls.count('submit'), 3)
+
+    def test_recheck_never_changes_a_settled_add_or_invitation(self):
+        self.start(2)
+        self.run_steps('absent', 'added', 'member')
+        settled = self.read()
+        with self.assertRaisesRegex(e.Stop, 'recheck_unavailable'):
+            self.worker.run((self.job, ITEM))
+        self.worker.promote()
+        self.run_steps('absent', 'invited', 'pending')
+        invited = self.read(1)
+        for step in ('absent', 'inactive'):
+            self.script.append(step)
+            self.worker.run((self.job, '2'*64))
+            self.assertEqual(self.read(1), invited)
+        self.script.append('signin')
+        with self.assertRaisesRegex(e.Stop, 'signin'):
+            self.worker.run((self.job, '2'*64))
+        self.assertEqual(self.read(1), invited)
+        with self.assertRaisesRegex(e.Stop, 'signin'):
+            self.worker.run()
+        self.worker.resume()
+        self.assertEqual(self.read(), settled)
+        self.assertEqual(self.calls.count('submit'), 2)
+
+    def test_recheck_of_invitation_records_join_and_keeps_invitation(self):
+        self.start()
+        self.run_steps('absent', 'invited', 'pending')
+        attempt = self.read()['attempt']
+        self.run_steps('member', check=True)
+        item = self.read()
+        self.assertEqual((item['status'], item['attempt']), ('joined', attempt))
+        self.assertIsInstance(item['membership_at'], int)
+        self.store.export(self.root / 'private-export')
+        audit = json.loads((self.root / 'private-export').read_text())['memberships'][0]['audit']
+        self.assertIn('invited', [row['status'] for row in audit])
+
+    def test_duplicate_alias_records_no_membership_observation(self):
+        self.start()
+        self.run_steps('absent', 'duplicate', 'absent')
+        item = self.read()
+        self.assertEqual((item['status'], item['reason']), ('already_member', 'duplicate'))
+        self.assertIsNone(item['membership_at'])
+
+    def test_presubmit_hold_keeps_no_submission_reason_and_stop_keeps_receipt(self):
+        self.start()
+        self.run_steps('partial')
+        self.run_steps('absent', check=True)
+        item = self.read()
+        self.assertEqual((item['phase'], item['reason'], item['attempt']), ('held', 'incomplete', None))
+        self.script.append('signin')
+        with self.assertRaisesRegex(e.Stop, 'signin'):
+            self.worker.run((self.job, ITEM))
+        self.assertEqual(self.read()['reason'], 'incomplete')
+        self.worker.resume()
+        self.worker.run()
+        self.assertNotIn('submit', self.calls)
 
     def test_proven_absence_required_and_failures_distinct(self):
         cases = [

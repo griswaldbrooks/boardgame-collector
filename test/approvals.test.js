@@ -299,6 +299,35 @@ test("entry and manual refresh only GET, preserving last evidence on wrong, olde
   assert.doesNotMatch(globalThis.document.body.textContent, /Couldn’t refresh/);
 });
 
+test("a signup held before submission says no submission was made", async () => {
+  setup();
+  await app.approveSignups(origin, [email]);
+  const { ack, view } = response(app.ledger().pending.body);
+  const held = {
+    ...view,
+    items: [
+      {
+        ...view.items[0],
+        phase: "held",
+        attempt: null,
+        status: "review",
+        reason: "join",
+        membership_at: null,
+      },
+    ],
+  };
+  await app.deliver(async (o, p, body) => (body ? ack : held));
+  globalThis.document
+    .getElementById("app")
+    .replaceChildren(receiptsScreen({ request: async () => held }));
+  await tick();
+  assert.match(globalThis.document.body.textContent, /No submission made/);
+  assert.doesNotMatch(
+    globalThis.document.body.textContent,
+    /may have gone through/,
+  );
+});
+
 test("signup snapshots contain facts only, and imports after history loss never enqueue approval", async () => {
   setup();
   await app.approveSignups(origin, [email], "Test", "Example");
