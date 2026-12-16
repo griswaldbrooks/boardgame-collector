@@ -114,6 +114,22 @@ class SkillExamples(unittest.TestCase):
         for name in (' Next page', 'Next page '):
             self.assertEqual(self.capture('next', name), ())
 
+    def test_members_label_allows_count_badges_and_never_matches_another_view(self):
+        for name in ('Members', 'Members 12', 'Members (12)', ' Members\n(3) '):
+            with self.subTest(name=name):
+                self.assertEqual(self.capture('members', name), ())
+        # Neutral headings prove nothing; other views must not pass as Members.
+        for name in ('', 'Group members', 'Members settings', 'members', 'Members (twelve)',
+                     'Members (-1)', 'Members 12 Pending members', 'Pending members',
+                     'Pending invitations (2)', 'Join requests'):
+            with self.subTest(name=name):
+                self.assertIsNone(self.capture('members', name))
+        # Each other view's label is recognized as that view, so it can conflict.
+        self.assertEqual(self.capture('pending', 'Pending members (2)'), ())
+        for view in ('Pending invitations', 'Join requests'):
+            self.assertEqual(self.capture('view', f'{view} 4'), (view,))
+            self.assertIsNone(self.capture('members', f'{view} 4'))
+
     def test_view_labels_reject_other_controls(self):
         for kind, names in (
                 ('pending', ('Members', 'Pending', 'Pending members settings', 'pending members',

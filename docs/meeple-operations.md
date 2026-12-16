@@ -63,8 +63,9 @@ cannot establish the actual grants, model behavior, Chrome state or delivery.
 The Python skill fixture checks that the published startup turns query
 buttons under the unnamed banner and Members content under main, each in a
 later turn than its scope, and reread the document. It applies the account,
-group-landmark and view patterns to independently written synthetic labels,
-including line breaks before the address, slugs, suffixes and count badges. The stop and
+group-landmark, Members and view patterns to independently written
+synthetic labels, including line breaks before the address, slugs, suffixes,
+count badges and other views' labels. The stop and
 retry decisions are skill prose the model interprets, so the fixture cannot
 prove them. It also cannot prove live Chrome names, that Hermes follows the
 instructions or exposes those methods, fits all pages within 40 inspect or
@@ -251,15 +252,18 @@ without retaining labels, addresses, page content or target IDs.
   matches outside that control. No full accessibility tree, page evaluation,
   console or additional grants.
 - Check the observed origin, Members path and stable root, the group-specific
-  navigation landmark and actual Members content under main. The display
+  navigation landmark and actual Members content under main: a heading or
+  grid name fully matching the skill's Members pattern, optionally with a
+  count badge, and no Pending members, Pending invitations or Join requests
+  label there. Do not record the observed labels. The display
   name **Robotics Game Night - Working Group** differs from the slug
   `boardgamenightwg`. A navigation link cannot prove the active group.
   A new target's initial `about:blank` allows one extra document read that
   is not a pass. Missing controls or Members content during initial load
   allow just one more pass with a fresh document and fresh node IDs on the
   same target. A query or fragment alone does not change the origin or
-  path. Never repeat a probe after a wrong origin, path or group, a wrong
-  or ambiguous view, conflict, challenge or tool error.
+  path. Never repeat a probe after a wrong origin, path or group, a
+  conflicting view, conflict, challenge or tool error.
 - Check each unfiltered view independently, including the selected pending
   tab, visible email/status columns, stable contiguous page ranges, totals
   and explicit empty states. Confirm the scoped responses fit the tool and
@@ -350,7 +354,7 @@ the same receipt vocabulary.
 
 | Local stop | What to verify privately | Receipt reason |
 | --- | --- | --- |
-| `context` | Origin, group and the initial Members view | `identity` |
+| `context` | Origin, group and the initial Members view, including another view's label under main | `identity` |
 | `identity` | Pinned manager and exact account control | `identity` |
 | `loading` | The tab stayed `about:blank`, or required controls and a stable document were never established within the bound. The cause is unknown. | `browser` |
 
