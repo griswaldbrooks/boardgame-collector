@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 import meeple_receiver as m
+import verify_upgrade
 import test_receiver as fixtures
 from test_receiver import batch, OWNER
 
@@ -105,6 +106,12 @@ class LedgerTests(unittest.TestCase):
             db.execute('INSERT INTO items VALUES (?,?,?)', (job, '1' * 64, 0))
             db.execute('INSERT INTO outcomes VALUES (?,?,?,?,?)', (OWNER, target, 'added', 'Legacy synthetic evidence', 50))
             db.execute('INSERT INTO audit VALUES (?,?,?,?,?)', (OWNER, target, 'added', 'Legacy synthetic evidence', 50))
+        backup = legacy / 'prior.sqlite3'
+        with sqlite3.connect(legacy / 'intake.sqlite3') as old, sqlite3.connect(backup) as dest:
+            old.backup(dest)
+        backup.chmod(0o600)
+        verify_upgrade.verify(legacy, backup, migrate=False)
+        verify_upgrade.verify(legacy, backup, migrate=True)
         self.store = m.Store(legacy)
         self.assertEqual(self.intake(b), job)
         self.store = m.Store(legacy)  # migration is idempotent
@@ -115,6 +122,8 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(view['items'][0]['updated'], 50)
         b['key'] = 'b' * 32
         self.intake(b, at=200)
+        with self.assertRaises(ValueError):
+            verify_upgrade.verify(legacy, backup, migrate=True)
         out = legacy / 'ledger.json'; self.store.export(out)
         entry = json.loads(out.read_text())['memberships'][0]
         self.assertIsNone(entry['received_at'])

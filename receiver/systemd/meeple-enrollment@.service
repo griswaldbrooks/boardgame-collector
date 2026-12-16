@@ -1,0 +1,13 @@
+[Unit]
+Description=Meeple signup worker for release %i
+ConditionPathExists=%h/.hermes/profiles/meeple/receiver-service/config.json
+
+[Service]
+Type=oneshot
+UMask=0077
+NoNewPrivileges=yes
+WorkingDirectory=%h/.hermes/profiles/meeple/receiver-service/releases/%i
+ExecStartPre=/usr/bin/sha256sum --check --quiet SHA256SUMS
+ExecStartPre=/usr/bin/cmp --silent receiver/skills/bgn-enrollment/SKILL.md %h/.hermes/profiles/meeple/skills/club-ops/bgn-enrollment/SKILL.md
+ExecStart=/usr/bin/python3 -B receiver/enrollment.py --data %h/.hermes/profiles/meeple/state/club/intake --config %h/.hermes/profiles/meeple/receiver-service/config.json run
+TimeoutStartSec=infinity

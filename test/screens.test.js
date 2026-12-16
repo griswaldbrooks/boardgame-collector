@@ -63,7 +63,7 @@ test("single signup offers manual capture and join link, not unavailable automat
     ),
   );
   assert.deepEqual(pendingAddresses(), []);
-  button("Add to the list").click();
+  button("Save on phone only").click();
   assert.deepEqual(pendingAddresses(), ["synthetic@example.org"]);
   assert.match(globalThis.document.body.textContent, /queued/i);
 });
@@ -79,11 +79,22 @@ test("batch signup queues parsed addresses without offering agent invites", () =
     "textarea",
     "one@example.org, two@example.org, one@example.org, invalid",
   );
-  assert.equal(button("Queue 2 for the list").disabled, false);
-  button("Queue 2 for the list").click();
+  assert.equal(button("Save on phone only").disabled, false);
+  button("Save on phone only").click();
   assert.deepEqual(pendingAddresses(), ["one@example.org", "two@example.org"]);
   assert.equal(window.location.href, "");
   assert.match(globalThis.document.body.textContent, /queued/i);
+});
+
+test("local capture keeps the permissive address rule that Add rejects", () => {
+  const window = setup();
+  go("add");
+  input(window, 'input[aria-label="Email"]', "o'brien@example.org");
+  assert.equal(button("Add to mailing list").disabled, true);
+  assert.match(globalThis.document.body.textContent, /Check address/);
+  assert.equal(button("Or send them the self-serve join link").disabled, false);
+  button("Save on phone only").click();
+  assert.deepEqual(pendingAddresses(), ["o'brien@example.org"]);
 });
 
 test("broadcast keeps manual draft review and editing without scheduled agent sending", () => {

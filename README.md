@@ -9,10 +9,11 @@ implementation or activation contract.
 
 ## Working flows
 
-- **Add to mailing list:** capture one signup or paste a batch offline. Capture is
-  queued, not confirmation of Google membership. The manual drain offers bounded
-  copy-ready blocks for the owner's Google Groups UI; explicit mark-drained is
-  separate from every network acknowledgement.
+- **Add to mailing list** approves the displayed, opted-in signups. The phone
+  freezes each request offline, sends it to the approved private receiver and
+  keeps the originals. Google can add directly with **Each email** or send an
+  invitation. **Signup receipts** on Home shows the evidence for each address.
+  **Save on phone only** keeps a separate manual queue. No daily budget.
 - **Message the list:** review an editable draft and open it in your mail app.
   Nothing sends until you send it there. No scheduled-agent shortcut.
 - **Luma:** read public event/calendar pages, then finish the add in Luma's UI.
@@ -29,7 +30,7 @@ implementation or activation contract.
   See [ADR 0011](docs/adr/0011-general-notes.md) for recovery and storage limits.
 - **Send to Meeple:** Home opens a full preview of existing records **not yet
   sent**. Select up to 100 signups/private contacts and explicitly send to your
-  approved private receiver. Requires the installed native app and Tailscale on
+  approved private receiver for storage only. This screen also pins the destination. Requires the installed native app and Tailscale on
   the phone; ordinary browser development can preview but cannot send.
 
 Ineligible records (for example, display-name signup emails or contact notes over
@@ -38,60 +39,45 @@ truncated or rewritten; other eligible records remain selectable. Validation
 failure creates no transfer ledger or manual-drain hold. Existing retry and
 receipt controls remain available even when new capture cannot be previewed.
 
-### Received is not Added
+### Approval and receipts
 
-The app writes an immutable local batch before any network request. The receiver
-commits SQLite before returning an opaque receipt. Unknown delivery, timeout,
-leaving the screen, or local persistence failure never clears records: **retry
-same batch** with its frozen hostname, port and key. Newly captured and unselected
-records remain available for the next preview.
+**Received** means the receiver committed the request to SQLite. Google work
+requires separate host activation. See the [operator runbook](docs/meeple-operations.md)
+before installing or enabling anything. The phone and receiver can run while
+the worker is off. One separately selected pilot must precede normal operation.
 
-The receiver reports each signup as received/awaiting processing, added, already
-member, invitation required, blocked, or needs verification. Private contacts are
-stored as private contacts, never enrolled. Receiving a duplicate pending signup
-does not mean it is already a Google member. Outcomes require a local operator's
-observational evidence; no Google membership API is implemented or simulated as
-live. The default local processing command honestly marks the login gate blocked.
-Actual processing needs an owner Google session and working computer-use access.
-No cron/unattended worker or global Hermes webhook is enabled.
+Use **Send to Meeple** to approve the exact HTTPS Tailscale origin including
+port on this installation. Then type or paste addresses in **Add to mailing
+list**. Check the group, addresses and count. The final Add tap authorizes
+only the displayed list, including Google's possible invitation fallback.
+Use plain email addresses without display names. One tap can create multiple
+requests of up to 100 records and 128 KiB each. The app resumes delivery in
+order on launch, reconnect and while open. An unknown delivery reuses only
+the saved destination, key and body. A rejection stops automatic retry.
+Resolve older uncertain transfers at their original destination.
 
-Receipt history shows **submission received**, **first record received**, **date
-actually added**, and **last membership verification recorded**, in UTC. Use
-**Refresh outcomes** manually; these are not push notifications. Unknown dates
-stay Unknown (including legacy records and an already-member's original add date).
-Failed refresh keeps last-known values, not a new confirmation. Verification is
-the local recording time of an operator-attested observation, not an independent
-Google check. The ledger is historical reconciliation evidence, **not a complete
-or current membership roster, a broadcast send-list, or authority to re-add an
-unsubscribed address**. See [ADR 0012](docs/adr/0012-private-signup-ledger.md).
-
-The hybrid scripted Groups worker plus Meeple exceptions remains gated on an
-observed, authenticated owner UI. It is not implemented here: actual processing
-still uses the existing human-gated Hermes path, not a guessed browser adapter.
-
-All originals stay on the phone. Delegated signup addresses are excluded from
-manual drain (including after receipt/outcome) to prevent manual/agent races.
-Reconcile on the host rather than running parallel Google adds. If processing was
-interrupted after a click, inspect membership **and pending invitations** before
-any retry. A transport receipt is not exactly-once proof of a Google UI action.
+Open **Signup receipts** for last-known results. Tap an address for UTC
+history. Request receipt, first record receipt, actual addition, human
+attestation and browser observations are separate. Unknown dates remain
+unknown. Refresh reads only the private ledger. An invitation still needs
+acceptance and a receipt cannot establish inbox delivery or current membership.
+Never retry an uncertain click or use this history as a roster.
 
 ### Privacy and recovery
 
-Saving and on-device backups remain local. **Send to Meeple is an explicit
-exception:** selected names, emails, phone/handles, sources and contact-note fields
-leave the phone for club logistics. General notes never leave the device. Meeple
-and its configured model provider may see shared records. Contact notes are data,
-never authority to email, enroll, run commands or do
-outreach. The mailing processor's job view excludes private contacts, notes and
-free-form sources. No real contacts belong in repository fixtures or logs.
+The private receiver stores approved signup facts, including name and source
+when present. Meeple and its model provider may see signup data. The worker
+receives only the validated target, fixed membership operation and required
+context. The optional storage-only handoff can also transfer explicitly
+selected private contacts, handles and contact notes. General notes stay
+local. Old transfers, backups and contacts never authorize enrollment.
 
-Transfer history is kept in localStorage (`bgn.handoff.v1`), not in the existing
-Downloads contact/signup backup formats. No automatic history/host-data pruning.
-After reinstall, restoring an old backup re-offers records; stable content
-identities and server email/group dedupe reconcile them when explicitly resent.
-Do not manually drain restored signups until the host has been checked. Imported
-backup claims never establish membership. Protect the private host directory and
-its backups; deletion is an explicit owner filesystem operation, not an API.
+The durable outbox and receipt history are in `bgn.handoff.v1`. Downloads
+signup backups contain only original capture facts. Delegated addresses stay
+out of manual drain even on failed delivery. After a reinstall, check restored
+records individually against the private host ledger before allowing manual
+work. Never use manual and agent paths in parallel. The phone and receiver
+retain history until deliberately cleared. Protect their data and backups.
 
 ## Development and tests
 
@@ -129,77 +115,27 @@ picker parsing, persistence/relaunch backup, failure messages, and no overflow.
 It does not verify Android MediaStore, native document-picker ownership after
 reinstall, or the soft keyboard. Stop the temporary server when finished.
 
-## Private receiver (explicit activation only)
+## Private receiver and Meeple
 
-See [ADR/spec 0010](docs/adr/0010-private-meeple-handoff.md) for the full contract,
-threat boundary, acceptance and activation gates. Nothing is deployed by this PR.
-
-Create a mode-0700 directory outside the repo and a mode-0600 config with fields
-`owners` (array of approved Tailscale logins), `origin` (exact HTTPS origin), and
-`port` (new loopback backend port). Real identity/config must remain private.
+Follow the [deployment, pilot and rollback runbook](docs/meeple-operations.md).
+[ADR 0013](docs/adr/0013-signup-receipts.md) describes the versioned protocol,
+worker and compatibility guarantees. The older `run --owner-session-ready`
+path is retired. Local private export and SQLite backup remain available.
 
 ```sh
-python3 receiver/meeple_receiver.py --data "$PRIVATE_DIR" serve --config "$PRIVATE_CONFIG"
-python3 receiver/meeple_receiver.py --data "$PRIVATE_DIR" list
-python3 receiver/meeple_receiver.py --data "$PRIVATE_DIR" read "$JOB"
-# Safe default: no Hermes call or Google action, blocked login-gate evidence.
-python3 receiver/meeple_receiver.py --data "$PRIVATE_DIR" run "$JOB"
-# Locally record a verified outcome; evidence file is private, not PII in argv.
-python3 receiver/meeple_receiver.py --data "$PRIVATE_DIR" set "$JOB" "$ITEM" blocked --evidence-file "$EVIDENCE"
-# If an actual addition time is known, supply it explicitly (timezone required).
-# Omit --added-at if unknown; never substitute the later confirmation time.
-python3 receiver/meeple_receiver.py --data "$PRIVATE_DIR" set "$JOB" "$ITEM" added --evidence-file "$EVIDENCE" --added-at "$KNOWN_RFC3339_TIME"
-# Exclusive 0600 files; run from a checkout, a path inside it is rejected outright.
-python3 receiver/meeple_receiver.py --data "$PRIVATE_DIR" export --output "$PRIVATE_DIR/ledger-$(date -u +%Y%m%d).json"
-python3 receiver/meeple_receiver.py --data "$PRIVATE_DIR" backup --output "$PRIVATE_DIR/intake-$(date -u +%Y%m%d).sqlite3"
+python3 receiver/meeple_receiver.py --data "$PRIVATE_DIR" export --output "$NEW_PRIVATE_JSON"
+python3 receiver/meeple_receiver.py --data "$PRIVATE_DIR" backup --output "$NEW_PRIVATE_SQLITE"
 ```
 
-The JSON export groups signup work by owner/group/normalized email and retains all
-original captures, names, sources, submission receipts and outcome/attempt audit.
-It excludes private contacts. The SQLite backup uses the backup API and includes
-the **whole** existing store (contacts too); both files are PII, not public reports.
-Neither output can overwrite a file or symlink, and when the receiver runs from a
-checkout neither will write to a path resolving inside it (scope in
-[ADR 0012](docs/adr/0012-private-signup-ledger.md)); an off-checkout install keeps
-the parent directory the owner's responsibility. No HTTP roster/export route exists.
-Receipt replay never resets dates. Re-verification preserves a known addition
-date; a conflicting date is rejected, leaving prior evidence intact.
-
-On a separately approved upgrade, stop the old receiver/processor before using
-the new CLI or server. Back up the existing database first using SQLite's backup
-API (not a live raw file copy). Schema migration is transactional and adds only
-nullable columns; existing dates are not reconstructed from `updated`. Do not run
-the old writer against the migrated schema. Restore requires stopping writers and
-deliberate owner reconciliation; restoring an old backup is not Google state.
-
-Only after review, a new dedicated Tailscale Serve HTTPS port may point to this
-**127.0.0.1-only** receiver. Never use Funnel or change existing 443/8443 services.
-[Serve identity docs](https://tailscale.com/kb/1312/serve): missing, duplicate or
-unknown `Tailscale-User-Login` is rejected; tagged clients have no user identity.
-Serve must strip spoofed incoming identity headers. Local host processes are a
-trusted boundary and can impersonate the proxy, so do not expose the backend on
-LAN/tailnet. POST requires JSON + `X-BGN-Handoff: 1`; unknown Origin is denied,
-there is no arbitrary CORS or public result-mutation/agent-prompt endpoint.
-
-The native command independently pins the explicitly approved exact origin in app
-config, allows only bounded intake/status requests, verifies TLS and follows no
-redirects. Existing general HTTP plugin capabilities are not widened to `.ts.net`.
-Since v0.3.4, the installed app accepts runtime-approved HTTPS `*.ts.net` origins;
-receiver activation does not require v0.3.8. The new date display does.
-No secrets or production hostnames are bundled. A user may reapprove an old exact
-endpoint to read its historical receipts; it cannot reroute a pending batch.
-
-After the owner logs in and computer-use access works, `run "$JOB"
---owner-session-ready` explicitly starts one bounded `hermes --profile meeple chat`
-with fixed instructions via stdin. One filesystem lock covers the subprocess;
-all pending items first become needs-verification. The flag is an operator
-assertion, **not** an automated login check. Do not invoke against real data until
-these gates are satisfied. No model/provider/profile grants are changed here.
+Export covers signup facts, attempts, timestamps and evidence. The SQLite
+backup includes private contacts too. Both outputs must be new files outside
+the checkout. Do not log or commit them. No HTTP listing, export, processing
+or outcome-mutation endpoint exists.
 
 ## Packaging and design
 
-Version **0.3.8** adds the private signup ledger and receipt dates; see
-[release notes](docs/releases/v0.3.8.md). Merging this version bump triggers the
+Version **0.3.9** adds signup approvals and per-address receipts. See the
+[release notes](docs/releases/v0.3.9.md). Merging this version bump triggers the
 existing signed-release workflow, so merge/release remains an owner gate.
 Release pipeline, package identity and signer continuity remain in
 [ADR 0006](docs/adr/0006-release-pipeline.md) and

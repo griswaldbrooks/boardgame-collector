@@ -1102,3 +1102,50 @@ details.event-details {
   color: var(--text-tertiary);
   padding: 0 4px;
 }
+
+.receipt-row + .receipt-row {
+  border-top: 1px solid var(--divider);
+}
+.receipt-row summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 14px 16px;
+  font-size: 14px;
+}
+.receipt-line {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.receipt-state {
+  border-radius: 12px;
+  padding: 3px 9px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--contact-bg);
+  color: var(--contact-text);
+}
+.receipt-state.attention {
+  background: var(--mail-bg);
+}
+.receipt-row .attention {
+  color: var(--mail-text);
+}
+.receipt-reason,
+.receipt-history {
+  display: block;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  margin-top: 4px;
+}
+.receipt-history {
+  padding: 0 16px 16px;
+  font: 12px/1.7 var(--mono);
+}
+.approval-list {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  font-size: 14px;
+}

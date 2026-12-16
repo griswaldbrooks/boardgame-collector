@@ -1,0 +1,9 @@
+[Unit]
+Description=Check for approved Meeple signups for release %i
+
+[Timer]
+OnActiveSec=1min
+OnUnitInactiveSec=2min
+
+[Install]
+WantedBy=timers.target

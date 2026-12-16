@@ -12,24 +12,19 @@ The design spec lives in `README.md` (handoff spec).
 
 Flow 1 (Home → Add to mailing list → Done), Flow 2 (Message the list), and
 Flow 4 (Save a contact) are implemented in framework-free ES modules under
-`src/`. The v1 add mechanism is coordinator-initiated (captain decision
-2026-08-18, `docs/adr/0005-coordinator-initiated-adds.md`, superseding-in-part
-ADR 0002): the door screens queue addresses in the device-local queue
-(`src/queue.js`) with zero member action; the drain screen (reachable from
-Home when the queue is non-empty) presents copy-ready paste blocks for Google
-Groups' owner Add members UI — FIFO batches capped defensively at ~100/day,
-with a per-address flag that moves entries to the invite block — plus a deep
-link to the members page, and mark-drained clears the entries. The app never
-sends or writes anything; the swap points for a future mechanism are the drain
-block and `MEMBERS_URL` in `src/backend.js`. The self-serve join link survives
-as a demoted secondary fallback on the single-add screen (ADR 0002). Flow 2's
+`src/`. The final Add tap saves the displayed opted-in signups to a
+durable outbox for the pinned private receiver. Signup receipts show the
+recorded outcome for each address. Local-only captures retain the separate
+manual Google Groups drain in bounded FIFO blocks without a daily budget.
+Delegated addresses are excluded and restores require reconciliation.
+The self-serve join link remains a secondary fallback on the single-add screen. Flow 2's
 broadcast follows the same handoff pattern: a confirmed mailto to the group's
 own address (`handOffBroadcast()` in `src/backend.js`), deliberately NOT
 queued — the on-screen confirm step is the retry, and a parked broadcast must
 not sit in the add queue. There is no live member count (consumer Groups have
 no API), and roster CSV sync is deliberately NOT built (captain decision,
 2026-08-18 — Google's own duplicate rejection covers dedupe); the empty local
-roster stub drives the broadcast CTA/kicker and the batch dupe line.
+roster stub drives the broadcast CTA/kicker.
 Flow 4 (save a contact) keeps a local-only contact book in `src/contacts.js`
 (same localStorage approach as the queue; nothing leaves the device — see
 `docs/adr/0003-device-local-contact-book.md`). Because an uninstall or an
@@ -43,7 +38,7 @@ contacts screen has an explicit picker import that can only add
 Flow 3 (add a community Luma event) is the credential-free design: read-only GETs of public lu.ma pages
 for preview + best-effort dedupe (`src/luma.js` pure parsers,
 `tauri-plugin-http` scoped to luma.com/lu.ma), and the add itself is a
-handoff into Luma's own Add Event panel — the app never writes anywhere;
+handoff into Luma's own Add Event panel — the app never writes to Luma;
 `handOffLuma()` in `src/backend.js` is the swap point, and the group
 calendar's slug is the `GROUP_CALENDAR` constant there (see
 `docs/adr/0004-credential-free-luma-handoff.md`). Home's next-event card
@@ -59,8 +54,7 @@ surface carries no capacity number (`ticket_count` mirrors
 opens the Events page — a separate scrollable list of ALL upcoming events
 from the same read + cache, one fresh GET per page entry, same honest
 stale/empty states (captain rejected expand-in-place on the card;
-`docs/adr/0008-events-page.md`). The agent flow renders as
-a stub; the batch dupe check uses the same empty roster stub. Screen 3
+`docs/adr/0008-events-page.md`). The generic agent flow is unavailable. Screen 3
 (scan) is deliberately unbuilt: README open question 1 was answered no
 (captain decision, 2026-08-18 — batch paste is enough), so it stays
 unreachable.
@@ -95,7 +89,7 @@ back up the private SQLite store before migrating; legacy dates stay unknown.
 - Frontend: `npm install && npm run build` (Vite, output in `dist/`).
 - Frontend tests: `npm test` (node:test; covers the pure validation/parse,
   the join-link + broadcast compose logic, the capture/drain queue
-  (batching, mark-drained, daily budget), the Luma extraction/dedupe
+  (batching, mark-drained, delegation holds), the Luma extraction/dedupe
   chain against fabricated fixtures, the release workflow's version/tag
   gate run against stubbed `gh`/`git`, the updater's decide logic and
   last-check readout against fabricated release bodies, and the contact
@@ -154,8 +148,8 @@ back up the private SQLite store before migrating; legacy dates stay unknown.
 - `src-tauri/gen/android` is generated (`npx tauri android init`) and committed,
   like skydash-app. Six files in it are hand-patched or hand-added, so a regen
   silently clobbers them: `AndroidManifest.xml` (portrait-only per the spec,
-  `allowBackup="false"` + `dataExtractionRules` so the device-local contact
-  book never leaves the device, and the self-updater's
+  `allowBackup="false"` + `dataExtractionRules` so Android never backs up the device-local contact
+  book, and the self-updater's
   `REQUEST_INSTALL_PACKAGES` permission), `res/xml/data_extraction_rules.xml`
   (hand-added; excludes everything, incl. the WebView `app_webview` store, from
   cloud backup and Android 12+ device transfer), `MainActivity.kt` (pads

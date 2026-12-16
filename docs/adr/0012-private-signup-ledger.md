@@ -1,7 +1,8 @@
 # 12. Private signup reconciliation ledger and timestamp feedback
 
 Status: accepted for repository integration (captain decision, 2026-09-29);
-production activation is separate.
+production activation is separate. The automation deferral below is
+superseded by [ADR 0013](0013-signup-receipts.md).
 
 ## Decision and scope
 

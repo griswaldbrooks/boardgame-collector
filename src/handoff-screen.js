@@ -8,6 +8,8 @@ import {
   poll,
   nativeRequest,
   approveOrigin,
+  approved,
+  deliver,
 } from "./handoff.js";
 
 const labels = {
@@ -20,7 +22,7 @@ const labels = {
   needs_verification: "Needs verification — do not retry Google blindly",
 };
 
-function dateLabel(value) {
+export function dateLabel(value) {
   if (!Number.isSafeInteger(value) || value < 0 || value > 8640000000000)
     return "Unknown";
   return new Date(value * 1000)
@@ -83,7 +85,7 @@ export function handoffScreen({
         },
         "Approve this exact destination",
       );
-      saveEndpoint.disabled = !!state.pending;
+      saveEndpoint.disabled = !!state.pending && !approved(state.pending);
       const destination = h(
         "div",
         { class: "card" },
@@ -92,7 +94,7 @@ export function handoffScreen({
         h(
           "p",
           {},
-          "Check this exact hostname and port with the host owner. Tailscale must be connected on your phone. Capture still works offline.",
+          "Check this exact hostname and port with the host owner. Approving it enables Add to mailing list for new signups. Tailscale must be connected on your phone. Capture still works offline.",
         ),
       );
       const submit = h(
@@ -169,80 +171,89 @@ export function handoffScreen({
           ),
         );
       });
-      const pending = state.pending
+      const pending = approved(state.pending)
         ? h(
-            "div",
-            { class: "card" },
-            h("strong", {}, "Unknown delivery — saved batch needs retry"),
-            h(
-              "p",
-              {},
-              `Frozen destination: ${state.pending.origin}. Cancel or leaving this screen does not discard the batch or prove failure.`,
-            ),
-            h(
-              "button",
-              { class: "cta", onclick: transfer },
-              "Retry same batch",
-            ),
+            "p",
+            {},
+            "An approval is waiting. See Signup receipts for delivery and retry.",
           )
-        : null;
-      const jobs = [...state.jobs].reverse().map((job) =>
-        h(
-          "section",
-          { class: "card" },
-          h("strong", {}, "Receipt · " + job.job),
-          h("div", {}, job.origin),
-          h("div", {}, `Submission received: ${dateLabel(job.received_at)}`),
-          ...job.items.map((item) => {
-            const r = JSON.parse(job.body).records.find(
-              (r) => r.id === item.id,
-            );
-            return h(
+        : state.pending
+          ? h(
               "div",
-              { class: "stack" },
-              h("strong", {}, r.name || r.email),
-              h("div", {}, r.email || r.phone || ""),
-              h("div", {}, labels[item.status]),
+              { class: "card" },
+              h("strong", {}, "Unknown delivery — saved batch needs retry"),
               h(
-                "div",
+                "p",
                 {},
-                `Date received (first record receipt): ${dateLabel(item.received_at)}`,
+                `Frozen destination: ${state.pending.origin}. Cancel or leaving this screen does not discard the batch or prove failure.`,
               ),
-              r.kind === "signup"
-                ? h(
-                    "div",
-                    {},
-                    h("div", {}, `Date added: ${dateLabel(item.added_at)}`),
-                    h(
+              h(
+                "button",
+                { class: "cta", onclick: transfer },
+                "Retry same batch",
+              ),
+            )
+          : null;
+      const jobs = state.jobs
+        .filter((job) => !approved(job))
+        .reverse()
+        .map((job) =>
+          h(
+            "section",
+            { class: "card" },
+            h("strong", {}, "Receipt · " + job.job),
+            h("div", {}, job.origin),
+            h("div", {}, `Submission received: ${dateLabel(job.received_at)}`),
+            ...job.items.map((item) => {
+              const r = JSON.parse(job.body).records.find(
+                (r) => r.id === item.id,
+              );
+              return h(
+                "div",
+                { class: "stack" },
+                h("strong", {}, r.name || r.email),
+                h("div", {}, r.email || r.phone || ""),
+                h("div", {}, labels[item.status]),
+                h(
+                  "div",
+                  {},
+                  `Date received (first record receipt): ${dateLabel(item.received_at)}`,
+                ),
+                r.kind === "signup"
+                  ? h(
                       "div",
                       {},
-                      `Last membership verification recorded: ${dateLabel(item.verified_at)}`,
-                    ),
-                  )
-                : null,
-              item.evidence ? h("div", {}, item.evidence) : null,
-            );
-          }),
-          h(
-            "button",
-            {
-              class: "btn-secondary",
-              onclick: async (e) => {
-                e.currentTarget.disabled = true;
-                try {
-                  await poll(job.job, request);
-                  notice.textContent = "Outcomes refreshed from receiver.";
-                } catch {
-                  notice.textContent =
-                    "Couldn't refresh; showing last known outcomes, not new confirmation.";
-                }
-                await paint();
+                      h("div", {}, `Date added: ${dateLabel(item.added_at)}`),
+                      h(
+                        "div",
+                        {},
+                        `Last membership verification recorded: ${dateLabel(item.verified_at)}`,
+                      ),
+                    )
+                  : null,
+                item.evidence ? h("div", {}, item.evidence) : null,
+              );
+            }),
+            h(
+              "button",
+              {
+                class: "btn-secondary",
+                onclick: async (e) => {
+                  e.currentTarget.disabled = true;
+                  try {
+                    await poll(job.job, request);
+                    notice.textContent = "Outcomes refreshed from receiver.";
+                  } catch {
+                    notice.textContent =
+                      "Couldn't refresh; showing last known outcomes, not new confirmation.";
+                  }
+                  await paint();
+                },
               },
-            },
-            "Refresh outcomes",
+              "Refresh outcomes",
+            ),
           ),
-        ),
-      );
+        );
       main.replaceChildren(
         h(
           "div",
@@ -255,7 +266,7 @@ export function handoffScreen({
           h(
             "p",
             {},
-            "Received means safely stored, NOT added to Google Groups. Owner login and computer-use access are required for processing.",
+            "Received means safely stored, NOT added to Google Groups. This selection is storage only. Only new Add to mailing list approvals can authorize enrollment.",
           ),
           h(
             "p",
@@ -276,7 +287,7 @@ export function handoffScreen({
           { class: "card-title" },
           `${records.length} existing record${records.length === 1 ? "" : "s"} not yet sent`,
         ),
-        h("p", {}, "Select up to 100. Nothing uploads automatically."),
+        h("p", {}, "Select up to 100. This preview is for storage only."),
         ...(previewError ? [previewError] : []),
         ...rows,
         submit,
@@ -302,6 +313,7 @@ export function handoffScreen({
       "Sending saved batch… Leaving does not cancel a possible receipt.";
     try {
       await send(request);
+      void deliver(request).catch(() => {});
       notice.textContent =
         "Received — originals retained. Membership has not been confirmed.";
     } catch {

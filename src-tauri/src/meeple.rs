@@ -61,10 +61,36 @@ fn request_url(
     Url::parse(&(dest + path)).map_err(|_| "Invalid endpoint".into())
 }
 
+// A transport interruption cannot prove that intake failed. The phone
+// automatically replays only the frozen request in that case.
+fn http_failure(status: u16, reading: bool) -> &'static str {
+    match status {
+        401 | 403 | 300..=399 => "access",
+        409 => "conflict",
+        404 if reading => "missing",
+        408 => "unknown",
+        400..=499 => "rejected",
+        _ => "unknown",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     const HOST: &str = "https://synthetic.tailnet.ts.net:9443";
+    #[test]
+    fn distinguishes_refusals_from_lost_acknowledgments() {
+        assert_eq!(http_failure(401, false), "access");
+        assert_eq!(http_failure(403, false), "access");
+        assert_eq!(http_failure(302, false), "access");
+        assert_eq!(http_failure(409, false), "conflict");
+        assert_eq!(http_failure(400, false), "rejected");
+        assert_eq!(http_failure(413, false), "rejected");
+        assert_eq!(http_failure(404, false), "rejected");
+        assert_eq!(http_failure(404, true), "missing");
+        assert_eq!(http_failure(503, false), "unknown");
+        assert_eq!(http_failure(408, false), "unknown");
+    }
     #[test]
     fn validates_exact_https_origin_not_url_tricks() {
         assert_eq!(origin(HOST).unwrap(), HOST);
@@ -184,8 +210,10 @@ pub async fn meeple_request(
         .path()
         .app_config_dir()
         .map_err(|_| "No app config directory")?;
-    let url = request_url(&read_pin(&directory)?, &origin, &path, body.as_deref())?;
+    let pin = read_pin(&directory).map_err(|_| "access")?;
+    let url = request_url(&pin, &origin, &path, body.as_deref()).map_err(|_| "access")?;
     let client = client()?;
+    let reading = body.is_none();
     let request = if let Some(body) = body {
         client
             .post(url)
@@ -196,15 +224,9 @@ pub async fn meeple_request(
         client.get(url)
     };
     // Native intentionally bypasses browser CORS, not TLS or endpoint authorization.
-    let mut response = request
-        .send()
-        .await
-        .map_err(|_| "Unknown delivery; check Tailscale and retry same batch")?;
+    let mut response = request.send().await.map_err(|_| "unknown")?;
     if !response.status().is_success() {
-        return Err(format!(
-            "Receiver HTTP {}; retry same batch",
-            response.status().as_u16()
-        ));
+        return Err(http_failure(response.status().as_u16(), reading).into());
     }
     let mut bytes = Vec::new();
     while let Some(chunk) = response

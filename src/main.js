@@ -15,10 +15,10 @@ import { writeBackup } from "./backup.js";
 import { backupNotes } from "./notes.js";
 import { backupSignups } from "./queue.js";
 
-// Adds queue on this device at the door and wait for the drain screen
-// (ADR 0005), so there is nothing to do at boot — the queue keeps them
-// until the coordinator finishes them in Google Groups' own UI.
+import { startDelivery } from "./handoff.js";
+
 start(render);
+startDelivery();
 
 // A launch is also a backup point (docs/adr/0009) — a book that was saved
 // before the shared-storage bridge existed still gets its copy on disk.

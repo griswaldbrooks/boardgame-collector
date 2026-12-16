@@ -15,6 +15,8 @@ Extended by [ADR 0010](0010-private-meeple-handoff.md): saving/capture and
 on-device backups remain local, but explicit Send to Meeple shares selected
 records with a private receiver and may expose them to Meeple/model providers.
 The device-local/no-network claims below describe the original decision.
+The manual-only add and daily budget are superseded by
+[ADR 0013](0013-signup-receipts.md).
 
 
 Accepted (captain decision, 2026-08-18). Supersedes-in-part ADR 0002: the
