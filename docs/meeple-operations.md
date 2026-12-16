@@ -64,8 +64,8 @@ independently specified synthetic labels, including line breaks before the
 address, count badges and misleading controls, and checks that the call
 templates stay on the created target with role-only scoped queries. These
 static fixtures cannot prove live Chrome names, that Hermes follows the
-instructions or exposes those methods, fits all pages within 40 turns and
-600 seconds, or closes the tab on every exit.
+instructions or exposes those methods, fits all pages within 40 inspect or
+80 submit turns and 600 seconds, or closes the tab on every exit.
 
 On the host, run as the existing unprivileged Meeple user. These are plain
 commands for an operator shell. Set `SHA` to the full reviewed commit and
@@ -200,11 +200,14 @@ proves a negative lookup or a successful form submission.
 Keep enrollment off and the timer disabled during these checks. The worker
 uses the profile's Hermes launcher (private Python 3.14) once per operation.
 Keep the receiver and worker on their existing system Python. The following
-is the fixed argument list for comparison only. **Do not invoke the skill
-by hand.**
+is the fixed argument list for comparison only. Inspection uses
+`--max-turns 40`. Submit alone uses `--max-turns 80` because it repeats every
+check before its single click. Both keep `--run-budget 600` and the worker's
+660-second timeout. **Do not invoke the skill by hand.**
 
 ```text
 /home/meeple/.local/bin/hermes -p meeple chat -Q -s bgn-enrollment -t browser --query-file QUERY_FILE --max-turns 40 --run-budget 600
+/home/meeple/.local/bin/hermes -p meeple chat -Q -s bgn-enrollment -t browser --query-file QUERY_FILE --max-turns 80 --run-budget 600
 ```
 
 1. Check the installed version, chat options and profile using read-only

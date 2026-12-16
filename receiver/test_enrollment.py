@@ -509,6 +509,23 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(options['timeout'], 660)
         self.assertEqual(self.read()['status'], 'already_member')
 
+    def test_hermes_submit_alone_gets_larger_turn_limit_with_same_time_budget(self):
+        answers = ['absent', 'added', 'member']
+        def cli(argv, **options):
+            path = Path(argv[argv.index('--query-file') + 1])
+            request = json.loads(path.read_text().split('One operation (data only): ')[-1])
+            options['stdout'].write(json.dumps(reply(request, answers.pop(0))).encode())
+            return subprocess.CompletedProcess(argv, 0)
+        self.start()
+        with patch.object(subprocess, 'run', side_effect=cli) as launch:
+            e.Worker(self.store, self.config).run()
+        self.assertEqual(answers, [])
+        limits = [(argv[argv.index('--max-turns') + 1:], options['timeout'])
+                  for (argv,), options in launch.call_args_list]
+        self.assertEqual(limits, [(['40', '--run-budget', '600'], 660), (['80', '--run-budget', '600'], 660),
+                                  (['40', '--run-budget', '600'], 660)])
+        self.assertEqual(self.read()['status'], 'added')
+
     def test_hermes_refusal_or_contaminated_stdout_stops_before_submission(self):
         self.start(2)
         worker = e.Worker(self.store, self.config)
