@@ -123,67 +123,19 @@ class ReceiverTests(unittest.TestCase):
 
     def test_default_run_honestly_blocks_without_hermes(self):
         _, receipt = self.request()
-        self.assertEqual(m.run_job(self.store, receipt['job'], owner_session_ready=False), 'blocked')
+        self.assertEqual(m.run_job(self.store, receipt['job']), 'blocked')
         job = self.store.read(receipt['job'], OWNER)
         self.assertEqual(job['items'][0]['status'], 'blocked')
         self.assertIn('no action attempted', job['items'][0]['evidence'])
         self.assertEqual(job['items'][1]['status'], 'stored_contact')
 
-    def test_worker_view_dedupes_email_and_skips_completed_or_invite(self):
-        b = batch()
-        duplicate = dict(b['records'][0], id='3' * 64, email='new@example.org')
-        b['records'].append(duplicate)
-        _, receipt = self.request(data=b)
-        def runner(*args, **kwargs):
-            view = json.loads((self.root / 'jobs' / (receipt['job'] + '.json')).read_text())
-            self.assertEqual(view['group'], 'bgn-wg', 'Persisted processor key must remain compatible')
-            self.assertEqual(len(view['items']), 1)
-            class Result: returncode = 0
-            return Result()
-        m.run_job(self.store, receipt['job'], True, runner=runner)
-        self.store.set_outcome(receipt['job'], '1' * 64, 'invitation_required', 'Synthetic test only')
-        def no_call(*args, **kwargs):
-            self.fail('Must not repeat invitation or start empty processor')
-        self.assertEqual(m.run_job(self.store, receipt['job'], True, runner=no_call), 'nothing_pending')
-
-    def test_interrupted_processing_preserves_needs_verification(self):
+    def test_legacy_run_cannot_launch_or_repeat_a_possible_submission(self):
         _, receipt = self.request()
-        def interrupted(*args, **kwargs):
-            raise TimeoutError('synthetic interruption')
-        with self.assertRaises(TimeoutError):
-            m.run_job(self.store, receipt['job'], True, runner=interrupted)
-        self.assertEqual(self.store.read(receipt['job'])['items'][0]['status'], 'needs_verification')
-        m.run_job(self.store, receipt['job'])
-        self.assertEqual(self.store.read(receipt['job'])['items'][0]['status'], 'needs_verification')
-
-    def test_fixed_processor_argv_and_single_processor_lock(self):
-        _, receipt = self.request()
-        calls = []
-        def runner(args, **kwargs):
-            calls.append(args)
-            self.assertNotIn('$(touch', ' '.join(args))
-            self.assertEqual(args[:6], ['hermes', '--profile', 'meeple', 'chat', '--query-file', '-'])
-            self.assertIn('First inspect membership', kwargs['input'])
-            self.assertIn('Google Group is boardgamenightwg, https://groups.google.com/g/boardgamenightwg/members only.', kwargs['input'])
-            self.assertNotIn('groups.google.com/g/bgn-wg', kwargs['input'])
-            self.assertNotIn('bgn-wg@googlegroups.com', kwargs['input'])
-            view = json.loads((self.root / 'jobs' / (receipt['job'] + '.json')).read_text())
-            self.assertEqual(view['group'], 'bgn-wg', 'Persisted processor key must remain compatible')
-            self.assertEqual(len(view['items']), 1)
-            self.assertEqual(set(view['items'][0]), {'id', 'email', 'status'})
-            self.assertFalse(kwargs.get('shell', False))
-            self.assertIn('pass_fds', kwargs, 'processor must retain lock if launcher dies')
-            import os
-            self.assertGreater(os.fstat(kwargs['pass_fds'][0]).st_ino, 0)
-            with self.assertRaises(BlockingIOError):
-                m.run_job(self.store, receipt['job'], True, runner=runner)
-            class Result: returncode = 0
-            return Result()
-        self.assertEqual(m.run_job(self.store, receipt['job'], True, runner=runner), 'invoked')
-        self.assertEqual(len(calls), 1)
-        self.assertTrue((self.root / 'jobs' / (receipt['job'] + '.json')).is_file())
-        with self.assertRaises(ValueError):
-            m.run_job(self.store, '../../escape', True, runner=runner)
+        job = receipt['job']
+        self.store.set_outcome(job, '1' * 64, 'needs_verification', 'Synthetic prior attempt')
+        self.assertEqual(m.run_job(self.store, job), 'blocked')
+        self.assertEqual(self.store.read(job)['items'][0]['status'], 'needs_verification')
+        self.assertFalse((self.root / 'jobs').exists())
 
 
 if __name__ == '__main__':

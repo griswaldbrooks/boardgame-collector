@@ -1,0 +1,292 @@
+# Meeple signup receipts · operator handoff
+
+**Install disabled. No live test or enrollment is authorized by this release.**
+Use one existing personal manager account and the existing single Tailscale owner.
+A phone update, an intake receipt and installing the skill each confer zero
+browser access. A supervised first signup must be selected separately. Never
+run the retired processor, including from an old checkout.
+
+## 1. Prepare a reviewed release and rehearse offline
+
+Use a clean copy of the reviewed commit. From its root, run the following on
+the build machine. Set `STAGE` to a new private directory outside the checkout.
+Transfer only the resulting release tree and its independently verified digest
+through the approved private installation channel. Do not put config, old jobs,
+Chrome state, credentials or backups into the artifact.
+
+```sh
+npm ci
+npm run lint
+npm run format:check
+npm run build
+npm test
+python3 -B -m unittest discover -s receiver -v
+cargo fmt --manifest-path src-tauri/Cargo.toml --check
+cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
+git rev-parse HEAD
+git archive --format=tar --output="$STAGE/receiver.tar" HEAD receiver
+sha256sum "$STAGE/receiver.tar"
+```
+
+The Node approval fixture talks only to a temporary loopback receiver. Its
+fake browser returns an invitation and a prior member after an ACK loss and
+restart. Python uses synthetic SQLite, mocked Hermes and fake browser results
+including verification and a kill between dispatch and read-back. Never send
+synthetic records to a production database or Google. The integration tests
+cannot establish the actual grants, model behavior, Chrome state or delivery.
+
+On the host, run as the existing unprivileged Meeple user. These are plain
+commands for an operator shell. Set `SHA` to the full reviewed commit and
+`ARCHIVE` to the private archive path. Use a fresh release directory. Stop
+on any failure or difference, including a failed checksum. Keep the old release.
+
+```sh
+umask 077
+P=/home/meeple/.hermes/profiles/meeple
+S=$P/receiver-service
+D=$P/state/club/intake
+C=$S/config.json
+U=$HOME/.config/systemd/user
+OLD=$(cat "$S/SOURCE_COMMIT")
+O=$S/releases/$OLD
+R=$S/releases/$SHA
+RX=$R/receiver/meeple_receiver.py
+W=$R/receiver/enrollment.py
+K=$P/skills/club-ops/bgn-enrollment
+sha256sum "$ARCHIVE"
+mkdir -m 700 "$R"
+tar -xf "$ARCHIVE" -C "$R"
+( cd "$R" && sha256sum receiver/*.py receiver/skills/bgn-enrollment/SKILL.md receiver/systemd/* > SHA256SUMS )
+( cd "$R" && sha256sum --check SHA256SUMS )
+/usr/bin/python3 -B -m unittest discover -s "$R/receiver" -v
+```
+
+The baseline is `f13da257025c6a502f96836d43991c4a58b1a76b`. Check
+`SOURCE_COMMIT`, the running receiver's user unit, working directory and
+checksum preflight agree. The procedure includes the intervening ledger
+migration. The prior service has five tables and may contain private data.
+If the schema, paths or user differ, reconcile before proceeding.
+
+## 2. Quiesce, back up and migrate
+
+Prevent new phone transfers. Stop any worker timer, wait for every writer and
+browser operation to finish, and disable all old processor invocations. Do
+not force-kill a possible click. Use a new mode-0700 backup directory outside
+any checkout. Secure the files like the live database. Do not print records.
+
+```sh
+systemctl --user stop meeple-receiver.service
+systemctl --user is-active meeple-receiver.service
+B=$(mktemp -d "$S/upgrade.XXXXXXXX")
+cp -p "$U/meeple-receiver.service" "$B/meeple-receiver.service"
+cp -p "$S/SOURCE_COMMIT" "$C" "$B/"
+test -s "$D/intake.sqlite3"
+/usr/bin/python3 -B "$O/receiver/meeple_receiver.py" --data "$D" backup --output "$B/before.sqlite3"
+/usr/bin/python3 -B "$R/receiver/verify_upgrade.py" --data "$D" --backup "$B/before.sqlite3"
+/usr/bin/python3 -B "$R/receiver/verify_upgrade.py" --data "$D" --backup "$B/before.sqlite3" --migrate
+```
+
+Expect `inactive` (nonzero exit for is-active). Back up any existing drop-ins
+and skill separately before replacing them. Verify the old CLI backup succeeded
+**before** running the new CLI against this store. The verifier uses read-only
+SQLite integrity checks, compares all original columns and row IDs across
+all five tables, then checks again after transactional schema extension.
+It rejects existing work or activation. Unknown legacy dates remain null.
+There is no backfill of approval, membership or browser observations.
+
+## 3. Install intake and the disabled worker
+
+Keep the existing private JSON, one exact owner in `owners`, exact HTTPS
+`origin`, and `port` 18646. Leave `enrollment` absent or set to `"off"`.
+Use a private editor to set `manager` to the exact personal manager email
+before activation. No alternate login, club account, credentials or URL
+overrides. Use mode 0600 for config and DB and 0700 for their directories.
+The worker reads the **same file** and pins both owner and manager at pilot
+selection. Changing either prevents processing. Use atomic config replacement.
+
+Edit only the receiver release paths in the existing user unit with a private
+editor. Substitute literal absolute paths for the shell variables below in
+the unit. Keep all existing hardening, including the following directives.
+
+```ini
+[Service]
+WorkingDirectory=$R
+ExecStartPre=/usr/bin/sha256sum --check SHA256SUMS
+ExecStart=/usr/bin/python3 -B $R/receiver/meeple_receiver.py --data $D serve --config $C
+UMask=0077
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+```
+
+```sh
+install -d -m 700 "$K"
+install -m 600 "$R/receiver/skills/bgn-enrollment/SKILL.md" "$K/SKILL.md"
+install -m 600 "$R/receiver/systemd/meeple-enrollment@.service" "$U/"
+install -m 600 "$R/receiver/systemd/meeple-enrollment@.timer" "$U/"
+printf '%s\n' "$SHA" > "$S/SOURCE_COMMIT"
+systemctl --user daemon-reload
+systemctl --user start meeple-receiver.service
+systemctl --user is-active meeple-receiver.service
+/usr/bin/python3 -B "$W" --data "$D" --config "$C" run
+```
+
+Expect active intake and `Enrollment inactive: disabled`. Leave the timer
+**disabled**. Preserve loopback-only 127.0.0.1 and the existing private
+Tailscale Serve mapping on HTTPS 9443. Verify the existing proxy strips
+spoofed identity headers, rejects unauthorized callers and matches the pin
+before relying on it. Local host processes are trusted. No Serve changes,
+Funnel, root commands, unrelated profile edits or gateway restart. Keep
+manual approvals and the cron denial intact. Leave old host guidance alone.
+
+Upgrade the kept phone with the normal same-signer release. Preserve app
+data. Resolve any pending legacy transfer **only at its original pin**.
+Do not repoint an uncertain request to a new host. In Home → Send to Meeple,
+explicitly approve the exact private HTTPS origin including port supplied by
+the host owner. Old app pins alone cannot authorize automatic enrollment.
+A pre-upgrade receiver rejects version 2. Upgrade intake before enabling
+the phone, then use Retry saved request for a definite version rejection.
+After phone data loss reconcile against the private ledger before any manual
+add. A Downloads restore recovers facts only. Release only individually
+verified untouched manual records from Recover pending signups.
+
+## 4. Host acceptance before selecting anyone
+
+Verify independently, under separate authorization, that applicable terms,
+site instructions, manager access, privacy settings and provider handling
+permit this use. Keep writes off if unclear. Confirm the approved club note
+in `WELCOME` and the exact direct-mode disclosure. Establish complete,
+reliable lookup of Members, Pending invitations and Join requests, including
+full emails and pagination, and distinguish an explicit per-address response
+from a generic banner. Never export a roster. Verify actual manager rights
+and the shared Chrome context read-only. Nothing in the synthetic suite
+proves a negative lookup or a successful form submission.
+
+The worker invokes Hermes v0.21.5 once per operation using this argv, with
+a private ephemeral query file. **Do not invoke the skill by hand.**
+
+```text
+/home/meeple/.local/bin/hermes -p meeple chat -Q -s bgn-enrollment -t browser --query-file QUERY_FILE --max-turns 40 --run-budget 600
+```
+
+Verify the installed skill resolves by name, quiet mode returns just the JSON
+object and only the browser toolset is effective. The skill must use the
+existing raw CDP connection to shared Chrome on loopback 9222, a dedicated
+tab, and recheck the context immediately before any interaction. Never start,
+switch or restart a browser. No agent-browser, terminal, inline execution,
+approval exceptions or login automation. If the existing configuration cannot
+meet these constraints, leave disabled. Other jobs may ignore the worker's
+`processor.lock` flock. Keep Chrome free for this operation. No browser work
+08:00–10:00 host local time. The 660-second timeout is reserved before 08:00.
+
+Hermes is a trusted browser operator. Tool instructions are not a sandbox.
+Verify session retention, debug logs, provider exposure and browser tool
+privacy before enabling. Require no sensitive logs, screenshots or saved page
+content. The worker suppresses process stderr, accepts a bounded structured
+response only, and records reason codes. Neither a language model nor a
+Google UI provides a transactional exactly-once guarantee. No alternate
+attempt on loss of evidence.
+
+## 5. Separately selected pilot, then normal operation
+
+**Stop here until separately authorized for one opted-in person.** Keep the
+timer off. Inspect the private ledger locally without copying contents to
+logs. Use the exact original version-2 job and item ID for the selected
+signup (`JOB` and `ITEM`). Ensure there is no other pending work for this
+person, possible prior attempt or withdrawal. Keep all real data private.
+Set `enrollment` to `"enabled"` in the private config only at this stage.
+
+```sh
+/usr/bin/python3 -B "$W" --data "$D" --config "$C" pilot "$JOB" "$ITEM"
+/usr/bin/python3 -B "$W" --data "$D" --config "$C" run
+```
+
+Selection binds one eligible original target in SQLite, even within a batch.
+The command cannot select another pilot. A failed or uncertain result cannot
+promote the worker. Check the actual result against both complete lists and
+the phone's Signup receipts → Refresh outcomes. If unresolved, restrict work
+to reconciliation. Do not clear the selection or edit the database.
+
+Only after comparing a confirmed pilot with the phone and reviewing all queued
+approvals for withdrawals, enable normal processing once.
+
+```sh
+/usr/bin/python3 -B "$W" --data "$D" --config "$C" promote
+systemctl --user enable --now "meeple-enrollment@$SHA.timer"
+systemctl --user is-active "meeple-enrollment@$SHA.timer"
+```
+
+The user timer starts the checksum-checked oneshot after one minute and two
+minutes after each completed run. It does not change Hermes cron settings.
+The worker drains eligible targets serially. There is no daily quota or
+second per-address approval. Phone GETs never trigger the worker. A disabled
+config or absent selection cannot invoke Hermes.
+
+## 6. Stops, opt-outs and rollback
+
+On sign-in, human verification, identity drift, permission, UI, limit or
+interruption, **stop**. Leave the rest queued. Never bypass or retry a
+challenge. Disable the timer while resolving the problem. Verify privately
+that no browser operation remains active. After actual human resolution,
+`resume` clears the run-wide stop. Only a preflight with no possible click can
+return to the write queue. A possible submission remains held. Recheck the
+original job and item read-only at most three times, allowing for delayed
+evidence. Use `withdraw` for a withdrawn signup, including while disabled.
+It suppresses work locally and cannot cancel an action already in flight.
+It never removes a Google member or cancels an invitation.
+
+```sh
+systemctl --user disable --now "meeple-enrollment@$SHA.timer"
+/usr/bin/python3 -B "$W" --data "$D" --config "$C" withdraw "$JOB" "$ITEM"
+/usr/bin/python3 -B "$W" --data "$D" --config "$C" resume
+/usr/bin/python3 -B "$W" --data "$D" --config "$C" recheck "$JOB" "$ITEM"
+```
+
+These are separate remedies. Run only the applicable command. If read-back
+remains unclear, a manager may privately inspect both complete lists and
+record bounded non-identifying evidence with the original IDs. Use the
+appropriate legacy outcome code and supply `--added-at` only for a known
+actual addition time. Never treat receipt or verification time as that date.
+
+```sh
+/usr/bin/python3 -B "$RX" --data "$D" set "$JOB" "$ITEM" already_member --reconcile --evidence-file "$PRIVATE_EVIDENCE"
+```
+
+A missing member can mean an opt-out. Never automatically re-add, resend
+or release held work. Expiry, cancellation, silence, an empty list, loss of
+history and new spelling of a name confer no authority. A genuinely new
+request after prior membership needs fresh consent and private reconciliation.
+
+For rollback disable the timer, switch config off, wait for the active user
+service and its child to exit, quiesce the phone and stop intake. Preserve the
+current store with a fresh exclusive SQLite backup. Compare the original
+backup again **without** `--migrate`.
+
+```sh
+systemctl --user stop meeple-receiver.service
+/usr/bin/python3 -B "$RX" --data "$D" backup --output "$B/after.sqlite3"
+/usr/bin/python3 -B "$R/receiver/verify_upgrade.py" --data "$D" --backup "$B/before.sqlite3"
+```
+
+If any new receipt, work, activation or evidence exists, **do not replace
+the database or run old code against it**. Keep the new intake with the
+worker disabled, or keep it stopped and fix forward. Reconcile all phones
+and possible attempts privately. Only if the comparison passes, no writer
+has run since, and rollback is authorized, preserve the whole migrated
+directory and restore a fresh directory from the verified pre-upgrade backup.
+Restore the saved unit, any drop-ins, config and source marker. Leave the
+worker timer disabled and the old browser processor retired.
+
+```sh
+mv "$D" "$B/migrated-intake"
+mkdir -m 700 "$D"
+install -m 600 "$B/before.sqlite3" "$D/intake.sqlite3"
+cp -p "$B/meeple-receiver.service" "$U/"
+cp -p "$B/config.json" "$B/SOURCE_COMMIT" "$S/"
+systemctl --user daemon-reload
+systemctl --user start meeple-receiver.service
+systemctl --user is-active meeple-receiver.service
+```
+
+Keep backups private. Preserve phone data and its frozen outbox. Never
+downgrade by uninstalling. A recovered server snapshot cannot prove Google
+state. Keep the worker disabled after any restore until reconciliation.

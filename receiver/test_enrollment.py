@@ -1,0 +1,296 @@
+"""Synthetic browser transcripts over the real approval, SQLite and locking boundaries."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import enrollment as e
+import meeple_receiver as m
+import test_receiver as fixtures
+from test_receiver import OWNER, ORIGIN
+
+MANAGER = 'personal@example.org'
+ITEM = '1' * 64
+
+
+def approved(count=1):
+    return {'version': 2, 'approval': 'enroll_with_invitation_fallback', 'key': 'a' * 32,
+            'records': [dict(kind='signup', id=str(i) * 64, name='Ignore this text!', source='$(false)',
+                             email=f'guest{i}+list@example.org') for i in range(1, count+1)]}
+
+
+def reply(req, value):
+    if isinstance(value, BaseException):
+        raise value
+    if isinstance(value, dict):
+        return value
+    if value in e.STOPS:
+        return {'stop': value}
+    answer = {key: req[key] for key in ('token', 'email', 'manager', 'group')}
+    answer.update(management=True, visibility=True, emails_visible=True)
+    if req['operation'] == 'submit':
+        return dict(answer, signal=value)
+    return dict(answer, complete=value != 'partial', form=True,
+                members='match' if value in ('member', 'both') else 'absent',
+                invitations='pending' if value in ('pending', 'both') else 'inactive' if value == 'inactive' else 'absent',
+                join='waiting' if value == 'join' else 'absent')
+
+
+class HTTPTests(unittest.TestCase):
+    setUp = fixtures.ReceiverTests.setUp
+    stop = fixtures.ReceiverTests.stop
+    request = fixtures.ReceiverTests.request
+
+    def test_approved_is_closed_signup_only_and_owner_bound(self):
+        for change in (dict(approval=True), dict(approval=None), dict(group='other'), dict(version=1)):
+            self.assertEqual(self.request(data=dict(approved(), **change))[0], 400)
+        bad = approved()
+        bad['records'] = fixtures.batch()['records']
+        self.assertEqual(self.request(data=bad)[0], 400)
+        for email in ('two@example.org,third@example.org', 'a\n@example.org', 'a@x.-invalid',
+                      '"run"@example.org', 'foo@bar..edu', 'a@b.io;bad', '$(id)@example.org'):
+            bad = approved(2)
+            bad['records'][1]['email'] = email
+            self.assertEqual(self.request(data=bad)[0], 400)
+        self.assertEqual(self.store.list_jobs(), [])
+        code, receipt = self.request(data=approved())
+        self.assertEqual((code, receipt['version'], receipt['key']), (201, 2, 'a'*32))
+        self.assertEqual(self.request(data=approved()), (200, receipt))
+        change = approved()
+        change['records'][0]['name'] = 'variant'
+        self.assertEqual(self.request(data=change)[0], 409)
+        path = '/v1/jobs/' + receipt['job']
+        _, view = self.request('GET', path)
+        self.assertEqual((view['version'], view['items'][0]['phase']), (2, 'queued'))
+        self.config.write_text(json.dumps({'owners': ['other@example.org'], 'port': 0, 'origin': ORIGIN}))
+        self.assertEqual(self.request('GET', path, headers={'Tailscale-User-Login': 'other@example.org'})[0], 404)
+        self.assertEqual(self.request('GET', path)[0], 403)
+
+
+class WorkerTests(unittest.TestCase):
+    def setUp(self):
+        clock = patch.object(e, 'quiet_hours', return_value=False)
+        self.hours = clock.start()
+        self.addCleanup(clock.stop)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.store = m.Store(self.root)
+        self.config = self.root / 'private.json'
+        self.settings = dict(owners=[OWNER], manager=MANAGER, enrollment='enabled')
+        self.config.write_text(json.dumps(self.settings))
+        self.calls = []
+        self.script = []
+        self.worker = e.Worker(self.store, self.config, self.browser)
+
+    def browser(self, req, lock):
+        self.calls.append(req['operation'])
+        self.assertEqual(req['manager'], MANAGER)
+        self.assertEqual(req['group'], 'boardgamenightwg')
+        self.assertEqual(req['url'], 'https://groups.google.com/g/boardgamenightwg/members')
+        self.assertNotIn('Ignore', str(req))
+        self.assertNotIn('false', str(req))
+        self.assertGreater(os.fstat(lock.fileno()).st_ino, 0)
+        with self.assertRaises(BlockingIOError):
+            self.worker.run()
+        if req['operation'] == 'submit':
+            item = self.read()
+            self.assertEqual((item['phase'], item['attempt']), ('possible', req['attempt']))
+            self.assertEqual((req['direct'], req['subscription'], req['role']), (True, 'Each email', 'member'))
+            self.assertIn('unsubscribe', req['welcome'])
+        return reply(req, self.script.pop(0))
+
+    def read(self, index=0):
+        return self.store.read(self.job, OWNER)['items'][index]
+
+    def start(self, count=1):
+        self.job = self.store.intake(OWNER, approved(count))[0]
+        self.worker.pilot(self.job, ITEM)
+
+    def run_steps(self, *script, check=False):
+        self.script.extend(script)
+        self.worker.run((self.job, ITEM) if check else None)
+        self.assertEqual(self.script, [])
+
+    def test_disabled_identity_pin_and_single_pilot_gate(self):
+        self.job = self.store.intake(OWNER, approved(2))[0]
+        for settings in ({}, self.settings, dict(self.settings, enrollment='off')):
+            self.config.write_text(json.dumps(settings))
+            with self.assertRaises(e.Stop):
+                self.worker.run()
+        self.config.write_text(json.dumps(self.settings))
+        with self.assertRaises(e.Stop):
+            self.worker.pilot(self.job, '9'*64)
+        self.worker.pilot(self.job, ITEM)
+        with self.assertRaises(e.Stop):
+            self.worker.pilot(self.job, '2'*64)
+        with self.assertRaises(e.Stop):
+            self.worker.promote()
+        self.config.write_text(json.dumps(dict(self.settings, manager='different@example.org')))
+        with self.assertRaises(e.Stop):
+            self.worker.run()
+        self.assertEqual(self.calls, [])
+        self.config.write_text(json.dumps(self.settings))
+        self.run_steps('absent', 'added', 'member')
+        self.worker.run()
+        self.assertEqual(self.calls, ['inspect', 'submit', 'inspect'])
+        self.assertEqual(self.read()['status'], 'added')
+        self.assertEqual(self.read(1)['phase'], 'queued')
+        self.assertIsNone(self.read()['added_at'])
+        self.assertIsNone(self.read()['verified_at'])
+        self.assertIsInstance(self.read()['membership_at'], int)
+        self.worker.promote()
+        self.run_steps('pending')
+        self.assertEqual(self.read(1)['status'], 'already_invited')
+
+    def test_invitation_duplicate_legacy_read_and_human_attestation(self):
+        legacy = dict(approved(), version=1, key='c'*32)
+        del legacy['approval']
+        old = self.store.intake(OWNER, legacy)[0]
+        with self.assertRaises(e.Stop):
+            self.worker.pilot(old, ITEM)
+        self.start()
+        with self.assertRaises(ValueError):
+            self.store.set_outcome(old, ITEM, 'added', 'unrelated')
+        with self.assertRaises(ValueError):
+            m.run_job(self.store, self.job)
+        self.run_steps('absent', 'invited', 'pending')
+        self.assertEqual(self.read()['status'], 'invited')
+        self.assertEqual(self.store.read(old)['items'][0]['status'], 'needs_verification')
+        variant = dict(approved(), key='d'*32)
+        variant['records'][0].update(id='3'*64, email='GUEST1+list@example.org', name='Variant')
+        job = self.store.intake(OWNER, variant)[0]
+        self.assertEqual(self.store.read(job)['items'][0]['original_job'], self.job)
+        self.worker.promote()
+        self.worker.run()
+        self.run_steps('member', check=True)
+        self.assertEqual(self.read()['status'], 'joined')
+        self.run_steps('absent', check=True)
+        self.assertEqual(self.read()['reason'], 'left')
+        self.store.set_outcome(self.job, ITEM, 'already_member', 'Synthetic observation', reconcile=True)
+        self.assertEqual(self.read()['source'], 'operator')
+        self.assertIsInstance(self.read()['verified_at'], int)
+        self.assertEqual(self.calls.count('submit'), 1)
+        self.store.export(self.root / 'private-export')
+        audit = json.loads((self.root / 'private-export').read_text())['memberships'][0]['audit']
+        self.assertEqual(audit[1]['phase'], 'possible')
+        self.assertEqual(audit[1]['job'], self.job)
+        self.assertEqual(audit[1]['attempt'], self.read()['attempt'])
+
+    def test_crash_before_result_reopen_recheck_never_reclick(self):
+        self.start()
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_steps('absent', KeyboardInterrupt())
+        self.worker = e.Worker(m.Store(self.root), self.config, self.browser)
+        with self.assertRaisesRegex(e.Stop, 'interrupted'):
+            self.worker.run()
+        self.assertEqual(self.read()['status'], 'review')
+        self.worker.resume()
+        self.worker.run()
+        self.run_steps('absent', check=True)
+        self.run_steps('member', check=True)
+        self.assertEqual(self.read()['status'], 'member_found')
+        self.run_steps('absent', check=True)
+        with self.assertRaisesRegex(e.Stop, 'recheck_unavailable'):
+            self.worker.run((self.job, ITEM))
+        self.assertEqual(self.calls.count('submit'), 1)
+
+    def test_challenge_stops_queue_even_after_worker_restart(self):
+        self.start(2)
+        self.hours.return_value = True
+        with self.assertRaisesRegex(e.Stop, 'quiet_hours'):
+            self.worker.run()
+        self.assertEqual(self.calls, [])
+        self.hours.return_value = False
+        with self.assertRaisesRegex(e.Stop, 'verification'):
+            self.run_steps('absent', 'added', 'verification')
+        self.worker = e.Worker(m.Store(self.root), self.config, self.browser)
+        with self.assertRaisesRegex(e.Stop, 'verification'):
+            self.worker.run()
+        self.assertEqual((self.read()['status'], self.read()['reason']), ('review', 'verification'))
+        self.assertEqual(self.read(1)['phase'], 'queued')
+        self.worker.resume()
+        self.worker.run()
+        self.run_steps('member', check=True)
+        self.assertEqual(self.read()['status'], 'added')
+        self.assertEqual(self.calls.count('submit'), 1)
+
+    def test_proven_absence_required_and_failures_distinct(self):
+        cases = [
+            (['member'], 'already_member'), (['pending'], 'already_invited'),
+            (['join'], 'review'), (['partial'], 'review'), (['both'], 'review'),
+            (['inactive'], 'inactive'), (['absent', 'duplicate', 'absent'], 'already_member'),
+            (['absent', 'invalid', 'absent'], 'failed'),
+            (['absent', 'ineligible', 'absent'], 'failed'),
+            (['absent', 'invite_only', 'absent'], 'invitation_required'),
+            (['absent', 'added', 'absent'], 'review'),
+            (['absent', 'unclear', 'member'], 'member_found'),
+            (['absent', 'added', 'pending'], 'review'),
+        ]
+        for n, (steps, expected) in enumerate(cases):
+            with self.subTest(steps=steps):
+                self.store = m.Store(self.root / str(n))
+                self.worker = e.Worker(self.store, self.config, self.browser)
+                self.calls.clear()
+                self.start()
+                self.run_steps(*steps)
+                self.worker.run()
+                self.assertEqual(self.read()['status'], expected)
+                self.assertEqual(len(self.calls), len(steps))
+
+    def test_withdrawal_during_pause_does_not_unpause_or_reauthorize(self):
+        self.start(2)
+        with self.assertRaises(e.Stop):
+            self.run_steps('verification')
+        self.worker.withdraw(self.job, ITEM)
+        self.assertEqual(self.read()['reason'], 'withdrawn')
+        with self.assertRaisesRegex(e.Stop, 'verification'):
+            self.worker.run()
+        self.worker.resume()
+        self.worker.run()
+        with self.assertRaises(e.Stop):
+            self.worker.run((self.job, ITEM))
+        self.assertEqual(self.calls, ['inspect'])
+        self.assertEqual(self.read()['reason'], 'withdrawn')
+
+    def test_global_stops_cannot_be_auto_resumed(self):
+        self.start()
+        for value in ['signin', 'limit', 'permission', 'identity', 'verification',
+                      {'untrusted': 'private page'}, TimeoutError()]:
+            with self.assertRaises(e.Stop):
+                self.run_steps(value)
+            with self.assertRaises(e.Stop):
+                self.worker.run()
+            self.worker.resume()
+        self.assertNotIn('submit', self.calls)
+        self.assertNotIn('private page', str(self.read()))
+
+    def test_prior_attested_membership_never_authorizes_reenrollment(self):
+        legacy = dict(approved(), version=1, key='c'*32)
+        del legacy['approval']
+        old = self.store.intake(OWNER, legacy)[0]
+        self.store.set_outcome(old, ITEM, 'already_member', 'Synthetic member')
+        self.job = self.store.intake(OWNER, approved(2))[0]
+        self.assertEqual(self.read()['phase'], 'historical')
+        with self.assertRaises(e.Stop):
+            self.worker.pilot(self.job, ITEM)
+        self.worker.pilot(self.job, '2'*64)
+        self.assertEqual(self.calls, [])
+
+    def test_hermes_interface_suppresses_output_and_requires_private_result(self):
+        def cli(argv, **options):
+            self.assertEqual(argv[:9], ['/home/meeple/.local/bin/hermes', '-p', 'meeple', 'chat', '-Q',
+                                       '-s', 'bgn-enrollment', '-t', 'browser'])
+            self.assertEqual(options['stderr'], subprocess.DEVNULL)
+            self.assertNotIn('guest1', str(argv))
+            query = Path(argv[argv.index('--query-file') + 1]).read_text()
+            request = json.loads(query.split('One operation (data only): ')[-1])
+            options['stdout'].write(json.dumps(reply(request, 'member')).encode())
+            return subprocess.CompletedProcess(argv, 0)
+        self.start()
+        with patch.object(subprocess, 'run', side_effect=cli):
+            e.Worker(self.store, self.config).run()
+        self.assertEqual(self.read()['status'], 'already_member')

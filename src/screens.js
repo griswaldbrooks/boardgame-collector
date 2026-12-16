@@ -3,6 +3,13 @@
 
 import { h, header, sectionLabel, cta, chipRow } from "./ui.js";
 import { notesScreen, notesRestoreCard } from "./notes-screen.js";
+import { receiptCard, receiptsScreen } from "./receipts.js";
+import {
+  plainAddress,
+  enrollmentOrigin,
+  approveSignups,
+  deliver,
+} from "./handoff.js";
 import { handoffScreen } from "./handoff-screen.js";
 import {
   state,
@@ -11,16 +18,18 @@ import {
   resetContact,
   resetLuma,
 } from "./state.js";
-import { isValidEmail, parseBatch, splitDraft } from "./parse.js";
+import { splitDraft } from "./parse.js";
 import { eventDraft, validAttendance } from "./messages.js";
 import {
   enqueue,
   importSignups,
   pendingAddresses,
   nextBatch,
-  remainingToday,
+  manualAddresses,
+  recoveredAddresses,
+  reconcileRecovered,
+  backupSignups,
   markDrained,
-  DRAIN_LIMIT,
 } from "./queue.js";
 import {
   LIST_MAIL,
@@ -98,7 +107,7 @@ const ACTIONS = [
     icon: "↗",
     cls: "action-contact",
     title: "Send to Meeple",
-    sub: "Preview new signups and private contacts",
+    sub: "Receiver setup and private storage",
     screen: "meeple",
   },
   {
@@ -371,7 +380,16 @@ function recentCard() {
 // Queued at-door adds surface on Home so the coordinator can't lose them
 // (ADR 0005) — one tap to the drain screen. Hidden when the queue is empty.
 function queueCard() {
-  const n = pendingAddresses().length;
+  let n;
+  try {
+    n = manualAddresses().length;
+  } catch {
+    return h(
+      "p",
+      { role: "alert" },
+      "Unreadable transfer history. Manual drain blocked.",
+    );
+  }
   if (!n) return null;
   return h(
     "button",
@@ -521,6 +539,50 @@ function restoreCard() {
 }
 
 function signupRestoreScreen() {
+  const held = h("section", { class: "stack" });
+  function showHeld() {
+    try {
+      const list = recoveredAddresses();
+      held.replaceChildren();
+      if (!list.length) return;
+      held.append(
+        h(
+          "p",
+          { class: "card-body" },
+          "These restored addresses are held out of manual adds. Check each against the private ledger and both Google lists. Leave any uncertain address on hold.",
+        ),
+      );
+      for (const email of list)
+        held.append(
+          h(
+            "div",
+            { class: "card approval-list" },
+            email,
+            h(
+              "button",
+              {
+                class: "btn-secondary",
+                onclick: () => {
+                  try {
+                    reconcileRecovered(email);
+                  } catch {
+                    held.textContent =
+                      "Reconciliation failed. Check the ledger and phone storage.";
+                    return;
+                  }
+                  showHeld();
+                },
+              },
+              "Verified no prior work · allow manual add",
+            ),
+          ),
+        );
+    } catch {
+      held.textContent =
+        "Cannot check transfer history. Reconcile with the host.";
+    }
+  }
+  showHeld();
   const preview = h("div", { class: "stack" });
   function offer(found) {
     if (!found) {
@@ -560,11 +622,12 @@ function signupRestoreScreen() {
               onclick: () => {
                 try {
                   const added = importSignups(found.queue);
+                  showHeld();
                   preview.replaceChildren(
                     h(
                       "div",
                       { class: "card-body" },
-                      `Restored ${added} pending ${added === 1 ? "signup" : "signups"}. Review the queue before adding anyone in Google Groups.`,
+                      `Restored ${added} pending ${added === 1 ? "signup" : "signups"}. Reconcile with the private ledger first. Restoring does not approve enrollment.`,
                     ),
                   );
                 } catch (err) {
@@ -597,6 +660,7 @@ function signupRestoreScreen() {
       { class: "card-body" },
       "Backups stay in Downloads/BGN Coordinator on this device. Nothing is restored automatically. Files can contain addresses already completed since the backup.",
     ),
+    held,
     preview,
     h(
       "button",
@@ -626,6 +690,7 @@ function homeScreen() {
     restoreCard(),
     notesRestoreCard(() => render("home")),
     nextEventCard(),
+    receiptCard(),
     queueCard(),
     h(
       "button",
@@ -869,156 +934,143 @@ function fieldGroup(
   );
 }
 
-// Capture at the door (ADR 0005): submit just queues the address on this
-// device — optimistic confirm, zero member action, no network. The
-// coordinator drains the queue in Google Groups' own UI from home.
-function submitOne() {
-  const email = state.email.trim();
-  const name = state.name.trim();
-  enqueue({
-    kind: "one",
-    email,
-    name: name || undefined,
-    source: state.source,
-  });
-  addActivity(`Queued ${name || email} for the list`);
-  go("done", { done: { kind: "one", who: name || email } });
-}
-
-function submitBatch() {
-  const emails = parseBatch(state.batch);
-  if (!emails.length) return;
-  enqueue({ kind: "batch", emails });
-  addActivity(`Queued ${emails.length} people for the list`);
-  go("done", { done: { kind: "batch", n: emails.length } });
-}
-
-// Demoted fallback (ADR 0005): when the member at the door can self-serve,
-// share the join link instead of queueing — the coordinator's own apps hand
-// it over, same as before the pivot.
-async function shareJoinLink() {
+// The exact list on screen is the authority. Never pick up older captures,
+// backup entries, or private contacts when the coordinator taps Add.
+function signupForm(single) {
+  const emails = () => [
+    ...new Set(
+      (single ? [state.email.trim()] : state.batch.trim().split(/[\s,;]+/))
+        .filter(Boolean)
+        .map((e) => e.toLowerCase()),
+    ),
+  ];
+  const valid = () =>
+    emails().length > 0 &&
+    emails().every(plainAddress) &&
+    (!single || state.name.trim().length <= 200);
+  let origin;
   try {
-    await handOffJoinLink(state.email.trim());
-  } catch (err) {
-    // Cancelled share, or no share target and no valid email: the queue
-    // path is primary, so a failed fallback only logs.
-    console.warn(`[add] join-link handoff failed: ${err?.message ?? err}`);
+    origin = enrollmentOrigin();
+  } catch {
+    origin = null;
   }
-}
-
-function oneMode() {
-  const submit = cta(
-    () => (isValidEmail(state.email) ? "Add to the list" : "Enter an email"),
-    () => isValidEmail(state.email),
-    submitOne,
-  );
-  // The fallback needs an address too (no Web Share API in the Android
-  // WebView), so it carries the same gate and instruction-label idiom.
-  const share = cta(
-    () =>
-      isValidEmail(state.email)
-        ? "Or send them the self-serve join link"
-        : "Enter an email to share the join link",
-    () => isValidEmail(state.email),
-    shareJoinLink,
-  );
-  share.btn.className = "link-btn";
-  const emailInput = h("input", {
-    class: "input",
-    inputmode: "email",
+  let busy = false;
+  const prompt = h("div", { class: "approval-list" });
+  const notice = h("p", { class: "error", role: "alert" });
+  const input = h(single ? "input" : "textarea", {
+    class: single ? "input" : "input batch-area",
+    inputmode: single ? "email" : null,
     autocomplete: "off",
-    placeholder: "name@example.com",
-    value: state.email,
+    placeholder: single
+      ? "name@example.com"
+      : "jo@site.com, sam@site.com\nkim@site.com",
+    value: single ? state.email : state.batch,
     oninput: (e) => {
-      state.email = e.target.value;
-      submit.update();
-      share.update();
+      state[single ? "email" : "batch"] = e.target.value;
+      refresh();
     },
   });
-  const nameInput = h("input", {
+  const name = h("input", {
     class: "input",
     autocomplete: "off",
     placeholder: "Alex Rivera",
     value: state.name,
     oninput: (e) => {
       state.name = e.target.value;
-    },
-  });
-  return h(
-    "div",
-    { class: "stack" },
-    h(
-      "div",
-      { class: "card field-card" },
-      fieldGroup("Email", emailInput),
-      fieldGroup("Name", nameInput, { optional: true }),
-      fieldGroup(
-        "Met them at",
-        chipRow(
-          SOURCES,
-          (o) => o === state.source,
-          (o) => {
-            state.source = o;
-          },
-        ),
-        { chips: true },
-      ),
-    ),
-    h(
-      "div",
-      { class: "explain" },
-      h("div", { class: "explain-glyph" }, "◔"),
-      h(
-        "div",
-        { class: "explain-body" },
-        "Queues them on this device; you finish the add in ",
-        h("span", { class: "explain-addr" }, "boardgamenightwg"),
-        "'s Google Groups page from home — they do nothing at the door.",
-      ),
-    ),
-    submit.btn,
-    share.btn,
-  );
-}
-
-// Local roster stub for the dupe check (captain decision, 2026-08-15).
-// ponytail: empty until the CSV-import roster sync lands ("Sync from Google
-// Group" → Members → Export list); then load it in place of this constant.
-const ROSTER = [];
-
-const BATCH_LABEL = "Paste emails — commas, spaces, or one per line";
-
-function batchMode() {
-  const emails = () => parseBatch(state.batch);
-  const submit = cta(
-    () =>
-      emails().length
-        ? `Queue ${emails().length} for the list`
-        : "Paste some emails",
-    () => emails().length > 0,
-    submitBatch,
-  );
-  const countLeft = h("div", { class: "batch-count" });
-  const countRight = h("div", { class: "batch-dupes" });
-  function refresh() {
-    const list = emails();
-    const dupes = list.filter((e) => ROSTER.includes(e)).length;
-    countLeft.textContent = list.length
-      ? `${list.length} valid addresses`
-      : "Nothing pasted yet";
-    countRight.textContent = dupes ? `${dupes} already on the list` : "";
-    submit.update();
-  }
-  const area = h("textarea", {
-    class: "input batch-area",
-    "aria-label": BATCH_LABEL,
-    placeholder: "jo@site.com, sam@site.com\nkim@site.com",
-    value: state.batch,
-    oninput: (e) => {
-      state.batch = e.target.value;
       refresh();
     },
   });
+  const submit = cta(
+    () =>
+      !emails().length
+        ? single
+          ? "Enter an email"
+          : "Paste some emails"
+        : single
+          ? "Add to mailing list"
+          : `Add ${emails().length} to mailing list`,
+    () => !!origin && !busy && valid(),
+    () => capture(true),
+  );
+  const local = cta(
+    () => "Save on phone only",
+    () => !busy && valid(),
+    () => capture(false),
+  );
+  local.btn.className = "btn-secondary";
+  const share = cta(
+    () =>
+      valid()
+        ? "Or send them the self-serve join link"
+        : "Enter an email to share the join link",
+    () => !busy && valid(),
+    () => {
+      void handOffJoinLink(state.email.trim()).catch(() => {
+        notice.textContent = "Couldn’t open the join link.";
+      });
+    },
+  );
+  share.btn.className = "link-btn";
+
+  function refresh() {
+    const list = emails();
+    notice.textContent =
+      list.length && !valid()
+        ? single && state.name.trim().length > 200
+          ? "Use a name up to 200 characters."
+          : "Check address. Enter one plain email per signup. Nothing sent."
+        : "";
+    prompt.textContent = valid()
+      ? `${list.length} opted-in signup${list.length === 1 ? "" : "s"}\n${list.join("\n")}`
+      : "";
+    submit.update();
+    local.update();
+    share.update();
+  }
+  async function capture(send) {
+    if (busy || !valid()) return;
+    const list = emails();
+    const who = single ? state.name.trim() : "";
+    const source = single ? state.source : "";
+    busy = true;
+    refresh();
+    try {
+      if (send) await approveSignups(origin, list, who, source);
+      else
+        enqueue(
+          single
+            ? { kind: "one", email: list[0], name: who || undefined, source }
+            : { kind: "batch", emails: list },
+        );
+    } catch (error) {
+      busy = false;
+      refresh();
+      notice.textContent =
+        error.message === "destination"
+          ? "Check the approved receiver. Resolve earlier transfers first. Nothing sent."
+          : "Couldn’t save. Nothing sent. Check phone storage and transfer history.";
+      return;
+    }
+    if (send) {
+      setTimeout(backupSignups, 0);
+      void deliver().catch(() => {});
+    }
+    try {
+      addActivity(
+        `${send ? "Approved" : "Queued"} ${list.length} for the list`,
+      );
+    } catch {
+      /* The outbox commit is authoritative. */
+    }
+    if (submit.btn.isConnected)
+      go("done", {
+        done: send
+          ? { kind: "approved", n: list.length }
+          : single
+            ? { kind: "one", who: who || list[0] }
+            : { kind: "batch", n: list.length },
+      });
+  }
   refresh();
   return h(
     "div",
@@ -1026,13 +1078,60 @@ function batchMode() {
     h(
       "div",
       { class: "card field-card" },
-      h("div", { class: "field-label" }, BATCH_LABEL),
-      area,
-      h("div", { class: "batch-counts" }, countLeft, countRight),
+      fieldGroup(
+        single ? "Email" : "Paste emails — commas, spaces, or one per line",
+        input,
+      ),
+      single ? fieldGroup("Name", name, { optional: true }) : null,
+      single
+        ? fieldGroup(
+            "Met them at",
+            chipRow(
+              SOURCES,
+              (o) => o === state.source,
+              (o) => {
+                state.source = o;
+              },
+            ),
+            { chips: true },
+          )
+        : null,
     ),
+    h(
+      "div",
+      { class: "explain" },
+      h(
+        "div",
+        { class: "explain-body" },
+        prompt,
+        h("strong", { class: "explain-addr" }, "boardgamenightwg"),
+        h(
+          "p",
+          {},
+          "Add approves these signups for Google Groups. Direct adds get Each email. Google may invite instead. Only include people who opted in.",
+        ),
+        h(
+          "p",
+          {},
+          "Meeple and its model provider may see signup details. Saved offline and sent when connected.",
+        ),
+        origin
+          ? h("p", { class: "approval-list" }, origin)
+          : h(
+              "p",
+              {},
+              "Approve the private destination in Home → Send to Meeple to enable Add.",
+            ),
+      ),
+    ),
+    notice,
     submit.btn,
+    local.btn,
+    single ? share.btn : null,
   );
 }
+
+const ROSTER = [];
 
 function addScreen() {
   const body = h("div", { class: "stack" });
@@ -1050,7 +1149,7 @@ function addScreen() {
     state.mode = mode;
     tabOne.classList.toggle("tab-on", mode === "one");
     tabBatch.classList.toggle("tab-on", mode === "batch");
-    body.replaceChildren(mode === "one" ? oneMode() : batchMode());
+    body.replaceChildren(signupForm(mode === "one"));
   }
   setMode(state.mode);
   return shell(
@@ -1062,13 +1161,7 @@ function addScreen() {
   );
 }
 
-/* ------------------- 2b. Drain: finish the adds at Google -------------------
- * Coordinator-facing (ADR 0005): queued addresses become a copy-ready paste
- * block for Google Groups' owner "Add members" direct-add box, capped
- * defensively at ~100/day, plus a second block for addresses the coordinator
- * flags for the invite box. The app copies text and opens a deep link — the
- * coordinator acting in Google's signed-in UI is the only write path. */
-
+// Only undelegated manual captures may reach the clipboard.
 function drainScreen() {
   const flagged = new Set(); // indexes into the presented batch → invite box
   const dyn = h("div", { class: "stack" });
@@ -1133,7 +1226,19 @@ function drainScreen() {
 
   function repaint() {
     notice.textContent = "";
-    const pending = pendingAddresses();
+    let pending;
+    try {
+      pending = manualAddresses();
+    } catch {
+      dyn.replaceChildren(
+        h(
+          "p",
+          { role: "alert" },
+          "Unreadable Meeple history. Manual drain blocked.",
+        ),
+      );
+      return;
+    }
     if (!pending.length) {
       dyn.replaceChildren(
         h(
@@ -1142,53 +1247,15 @@ function drainScreen() {
           h(
             "div",
             { class: "empty" },
-            "Nothing queued. Adds you capture at the door wait here — finish them in Google Groups' Add members when you're home.",
+            "No manual adds. Check Signup receipts for approvals and Send to Meeple for earlier transfers.",
           ),
         ),
       );
       return;
     }
-    const left = remainingToday();
-    if (!left) {
-      dyn.replaceChildren(
-        h(
-          "div",
-          { class: "card" },
-          h("div", { class: "card-title" }, "Today's budget is used up"),
-          h(
-            "div",
-            { class: "card-body" },
-            `${DRAIN_LIMIT} adds marked drained today — Google throttles owner adds (community-reported ~${DRAIN_LIMIT}/day, 24h+ to recover). ${pending.length} stay queued for tomorrow.`,
-          ),
-        ),
-      );
-      return;
-    }
-    let batch;
-    try {
-      batch = nextBatch();
-    } catch {
-      dyn.replaceChildren(
-        h(
-          "p",
-          { role: "alert" },
-          "Unreadable Meeple history; manual drain blocked. Reconcile with host. Nothing cleared.",
-        ),
-      );
-      return;
-    }
+    const batch = nextBatch();
     notice.textContent =
-      "Signups delegated to Meeple stay on this phone but are excluded here. Reconcile on host; never run parallel adds.";
-    if (!batch.length) {
-      dyn.replaceChildren(
-        h(
-          "p",
-          {},
-          "All queued signups are held by Meeple. Check Send to Meeple for outcomes; nothing cleared.",
-        ),
-      );
-      return;
-    }
+      "Check the private ledger before manual work, especially after a restore. Never process a delegated address.";
     const more = pending.length - batch.length;
     const direct = batch.filter((_, i) => !flagged.has(i));
     const invites = batch.filter((_, i) => flagged.has(i));
@@ -1288,7 +1355,7 @@ function drainScreen() {
           h(
             "div",
             { class: "explain-body" },
-            "Copy the direct-add block into Google Groups' Add members box and submit it there. If Google rejects an address it usually has no Google account — tap its chip to move it to the invite block.",
+            "Check Members and Pending invitations first. Direct mode can invite automatically. Never submit again on an unclear result.",
           ),
         ),
         h(
@@ -1311,7 +1378,7 @@ function drainScreen() {
         invites.length
           ? pasteCard(
               "Invite — copy this block",
-              "Paste these into the invite box instead — Google can't direct-add them.",
+              "For a separate, verified manual invitation only. Check both lists first.",
               invites,
             )
           : null,
@@ -1323,7 +1390,7 @@ function drainScreen() {
         h(
           "div",
           { class: "drain-note" },
-          `${left} of ~${DRAIN_LIMIT} adds left today${more ? ` · ${more} more queued for the next batch` : ""}`,
+          more ? `${more} more queued for the next batch` : "",
         ),
         notice,
         tail,
@@ -2133,6 +2200,10 @@ function importRow(refresh) {
 const DONE_COPY = {
   // Capture-at-door honesty (ADR 0005): the add is queued on this device, not
   // finished — the Done copy says so, and names where it gets finished.
+  approved: (d) => [
+    "Saved on phone",
+    `${d.n} signup${d.n === 1 ? "" : "s"} approved. Open Signup receipts for delivery and Google outcomes.`,
+  ],
   one: (d) => [
     "Queued for the list",
     `${d.who} is queued on this device — finish the add in Google Groups from home.`,
@@ -2180,6 +2251,13 @@ function doneScreen(opts) {
       h(
         "div",
         { class: "done-actions" },
+        done.kind === "approved"
+          ? h(
+              "button",
+              { class: "btn-secondary", onclick: () => go("receipts") },
+              "Signup receipts",
+            )
+          : null,
         // One pop returns to the task screen; entering it clears the fields
         // (spec "Field clearing"), so this reads as a fresh form.
         h(
@@ -2200,6 +2278,7 @@ function doneScreen(opts) {
 const SCREENS = {
   notes: notesScreen,
   meeple: handoffScreen,
+  receipts: receiptsScreen,
   home: homeScreen,
   events: eventsScreen,
   add: addScreen,

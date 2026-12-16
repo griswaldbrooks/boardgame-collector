@@ -1,9 +1,13 @@
-// Explicit private transfer; capture/backup stores are never rewritten (ADR 0010).
+// Legacy intake and explicit enrollment share the durable outbox (ADRs 0010, 0013).
 import { invoke } from "@tauri-apps/api/core";
 
+import { outcomes, transfer } from "./receipt-copy.js";
+
+const APPROVAL = "enroll_with_invitation_fallback";
 const KEY = "bgn.handoff.v1";
 const JOB = /^[a-f0-9]{32}$/;
 const ID = /^[a-f0-9]{64}$/;
+const validJob = (value) => typeof value === "string" && JOB.test(value);
 const LIMIT = 128 * 1024;
 const STATES = [
   "received",
@@ -64,8 +68,10 @@ function fields(kind, value, checkEmail = false) {
 function validateBatch(body, checkEmail = false) {
   const value = JSON.parse(body);
   if (
-    value.version !== 1 ||
-    !JOB.test(value.key) ||
+    ![1, 2].includes(value.version) ||
+    (value.version === 2 &&
+      (value.approval !== APPROVAL || Object.keys(value).length !== 4)) ||
+    !validJob(value.key) ||
     !Array.isArray(value.records) ||
     !value.records.length ||
     value.records.length > 100 ||
@@ -75,6 +81,11 @@ function validateBatch(body, checkEmail = false) {
   const seen = new Set();
   for (const r of value.records) {
     if (
+      (value.version === 2 &&
+        (r.kind !== "signup" ||
+          !plainAddress(r.email) ||
+          Object.keys(r).length !== 5)) ||
+      typeof r.id !== "string" ||
       !ID.test(r.id) ||
       seen.has(r.id) ||
       !["signup", "contact"].includes(r.kind)
@@ -88,7 +99,8 @@ function validateBatch(body, checkEmail = false) {
 
 export function ledger() {
   const text = localStorage.getItem(KEY);
-  if (text === null) return { version: 1, pending: null, jobs: [] };
+  if (text === null)
+    return { version: 1, pending: null, jobs: [], waiting: [] };
   const value = JSON.parse(text);
   if (
     value?.version !== 1 ||
@@ -96,20 +108,30 @@ export function ledger() {
     !("pending" in value)
   )
     throw Error("Unreadable Meeple transfer history; nothing changed.");
-  for (const entry of [
-    ...value.jobs,
-    ...(value.pending ? [value.pending] : []),
-  ]) {
+  if (!("waiting" in value)) value.waiting = [];
+  if (!Array.isArray(value.waiting) || (!value.pending && value.waiting.length))
+    throw Error("Unreadable queue.");
+  for (const entry of entries(value)) {
     validOrigin(entry.origin);
-    // Preserve historical frozen bytes: stricter NEW-transfer validation must
-    // never make a possibly received batch unreadable or release its drain lock.
-    validateBatch(entry.body);
-    if (entry !== value.pending && !JOB.test(entry.job))
-      throw Error("Unreadable Meeple receipt.");
+    // Keep legacy pending bytes readable under the new validation rules.
+    const envelope = validateBatch(entry.body);
+    if (value.jobs.includes(entry)) {
+      if (!validJob(entry.job) || !Array.isArray(entry.items))
+        throw Error("Unreadable Meeple receipt.");
+    } else if (envelope.version === 2) {
+      if (
+        !Object.hasOwn(transfer, entry.delivery) ||
+        entry.origin !== value.pending.origin
+      )
+        throw Error("Unreadable approval.");
+    } else if (entry !== value.pending) throw Error("Invalid queued transfer.");
   }
   return value;
 }
-const save = (value) => localStorage.setItem(KEY, JSON.stringify(value));
+const save = (value) => {
+  localStorage.setItem(KEY, JSON.stringify(value));
+  globalThis.window?.dispatchEvent?.(new window.Event("meeple-change"));
+};
 
 function timestamp(value) {
   if (value == null) return null; // Old receivers have no timestamp fields.
@@ -122,7 +144,7 @@ function timestamp(value) {
 export function delegatedEmails() {
   const state = ledger();
   return new Set(
-    [...state.jobs, ...(state.pending ? [state.pending] : [])].flatMap((e) =>
+    entries(state).flatMap((e) =>
       JSON.parse(e.body)
         .records.filter((r) => r.kind === "signup")
         .map((r) => r.email.trim().toLowerCase()),
@@ -144,9 +166,7 @@ export async function preview() {
   );
   records.push(...contacts.map((c) => ({ ...c, kind: "contact" })));
   const known = new Set(
-    [...state.jobs, ...(state.pending ? [state.pending] : [])].flatMap((e) =>
-      JSON.parse(e.body).records.map((r) => r.id),
-    ),
+    entries(state).flatMap((e) => JSON.parse(e.body).records.map((r) => r.id)),
   );
   const result = [];
   for (const raw of records) {
@@ -173,13 +193,7 @@ export async function preview() {
       });
       continue;
     }
-    const digest = await crypto.subtle.digest(
-      "SHA-256",
-      new TextEncoder().encode(JSON.stringify(r)),
-    );
-    const id = [...new Uint8Array(digest)]
-      .map((b) => b.toString(16).padStart(2, "0"))
-      .join("");
+    const { id } = await identify(r);
     if (!known.has(id)) result.push({ id, ...r });
     known.add(id);
   }
@@ -220,19 +234,34 @@ export async function approveOrigin(origin) {
     throw Error("Endpoint approval requires the installed app.");
   await invoke("meeple_approve_origin", { origin: normalized });
   localStorage.setItem("bgn.meeple.origin.v1", normalized);
+  localStorage.setItem("bgn.meeple.enroll.v2", normalized);
   return normalized;
 }
 
 let sending = false;
 export async function send(request = nativeRequest) {
+  return postPending(request);
+}
+
+async function postPending(request, approvedBody) {
   if (sending) throw Error("Transfer already in progress.");
   const state = ledger();
   if (!state.pending) throw Error("No pending transfer.");
   sending = true;
   try {
     const pending = state.pending;
+    const envelope = JSON.parse(pending.body);
+    if (envelope.version === 2 && approvedBody !== pending.body)
+      throw Error("Use Signup receipts.");
     const result = await request(pending.origin, "/v1/jobs", pending.body);
-    if (!JOB.test(result?.job))
+    if (
+      envelope.version === 2 &&
+      (result?.version !== 2 ||
+        result.key !== envelope.key ||
+        result.received_at == null)
+    )
+      throw Error("Mismatched approval receipt");
+    if (!validJob(result?.job))
       throw Error("Invalid receipt; retry the same batch.");
     const received_at = timestamp(result.received_at);
     const latest = ledger();
@@ -241,17 +270,21 @@ export async function send(request = nativeRequest) {
       latest.pending.origin !== pending.origin
     )
       throw Error("Pending transfer changed; reconcile before retry.");
+    if (latest.jobs.some((e) => e.job === result.job)) throw Error("conflict");
     latest.jobs.push({
-      ...pending,
+      origin: pending.origin,
+      body: pending.body,
       job: result.job,
       received_at,
       items: JSON.parse(pending.body).records.map((r) => ({
         id: r.id,
         status: r.kind === "signup" ? "received" : "stored_contact",
-        evidence: "",
+        ...(envelope.version === 2
+          ? { reason: "waiting", source: "receiver" }
+          : { evidence: "" }),
       })),
     });
-    latest.pending = null;
+    latest.pending = latest.waiting.shift() ?? null;
     save(latest); // Failure retains original on-disk batch and blocks false success.
     return result.job;
   } finally {
@@ -272,6 +305,17 @@ export async function poll(job, request = nativeRequest) {
     new Set(response.items.map((r) => r.id)).size !== records.length
   )
     throw Error("Mismatched status response.");
+  if (approved(entry)) {
+    const latest = ledger();
+    const current = latest.jobs.find((e) => e.job === job);
+    if (current.body !== entry.body || current.origin !== entry.origin)
+      throw Error("Changed approval");
+    current.items = verifiedItems(response, current, records);
+    current.synced = now();
+    current.stale = false;
+    save(latest);
+    return response;
+  }
   for (const item of response.items) {
     const record = records.find((r) => r.id === item.id);
     if (
@@ -307,4 +351,261 @@ export async function poll(job, request = nativeRequest) {
   });
   save(latest);
   return response;
+}
+
+export function plainAddress(email) {
+  return (
+    typeof email === "string" &&
+    email.length <= 254 &&
+    email.split("@")[0].length <= 64 &&
+    /^[A-Za-z0-9_+%-]+(?:\.[A-Za-z0-9_+%-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$/.test(
+      email,
+    )
+  );
+}
+
+function entries(state) {
+  return [
+    ...state.jobs,
+    ...(state.pending ? [state.pending] : []),
+    ...state.waiting,
+  ];
+}
+
+export const approved = (entry) =>
+  !!entry && JSON.parse(entry.body).version === 2;
+
+export function approvals(state = ledger()) {
+  return entries(state).filter(approved);
+}
+
+export function enrollmentOrigin() {
+  const origin = localStorage.getItem("bgn.meeple.origin.v1");
+  if (!origin || origin !== localStorage.getItem("bgn.meeple.enroll.v2"))
+    return null;
+  return validOrigin(origin);
+}
+
+async function identify(record) {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(JSON.stringify(record)),
+  );
+  const id = [...new Uint8Array(digest)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  return { id, ...record };
+}
+
+// Only the final Add tap calls this. Freeze every chunk in ONE storage write.
+// Captures live in the frozen records, without an intermediate manual-drain window.
+export async function approveSignups(origin, emails, name = "", source = "") {
+  if (!origin || origin !== enrollmentOrigin()) throw Error("destination");
+  const records = await Promise.all(
+    emails.map((email) => {
+      if (!plainAddress(email)) throw Error("address");
+      return identify(fields("signup", { email, name, source }, true));
+    }),
+  );
+  if (
+    !records.length ||
+    new Set(records.map((r) => r.email)).size !== records.length
+  )
+    throw Error("address");
+  const state = ledger();
+  if (
+    origin !== enrollmentOrigin() ||
+    (state.pending && state.pending.origin !== origin)
+  )
+    throw Error("destination");
+  const targets = new Set(records.map((r) => r.email));
+  if (
+    state.jobs.some(
+      (e) =>
+        e.origin !== origin &&
+        JSON.parse(e.body).records.some(
+          (r) =>
+            r.kind === "signup" && targets.has(r.email.trim().toLowerCase()),
+        ),
+    )
+  )
+    throw Error("destination");
+  const encoder = new TextEncoder();
+  let index = 0;
+  while (index < records.length) {
+    const envelope = {
+      version: 2,
+      approval: APPROVAL,
+      key: crypto.randomUUID().replaceAll("-", ""),
+      records: records.slice(index, index + 100),
+    };
+    let body = JSON.stringify(envelope);
+    while (encoder.encode(body).length > LIMIT && envelope.records.length > 1) {
+      envelope.records.pop();
+      body = JSON.stringify(envelope);
+    }
+    validateBatch(body, true);
+    const entry = { origin, body, delivery: "saved" };
+    if (state.pending) state.waiting.push(entry);
+    else state.pending = entry;
+    index += envelope.records.length;
+  }
+  save(state);
+}
+
+const now = () => Math.floor(Date.now() / 1000);
+const definite = ["access", "rejected", "conflict"];
+let draining = false;
+
+// Never replay an unacknowledged legacy transfer in the background.
+export async function deliver(request = nativeRequest, manual = false) {
+  if (draining || sending) return;
+  draining = true;
+  try {
+    while (true) {
+      const state = ledger();
+      const head = state.pending;
+      if (
+        !approved(head) ||
+        head.origin !== enrollmentOrigin() ||
+        (definite.includes(head.delivery) && !manual) ||
+        head.delivery === "conflict" ||
+        globalThis.navigator?.onLine === false ||
+        globalThis.document?.hidden
+      )
+        return;
+      manual = false;
+      // A crash from this point on must be described as unknown delivery.
+      head.delivery = "unknown";
+      save(state);
+      let job;
+      try {
+        job = await postPending(request, head.body);
+      } catch (error) {
+        const latest = ledger();
+        const code = error?.message ?? error;
+        if (latest.pending?.body === head.body && definite.includes(code)) {
+          latest.pending.delivery = code;
+          save(latest);
+        }
+        return;
+      }
+      await refreshJob(job, request);
+    }
+  } finally {
+    draining = false;
+  }
+}
+
+export async function refreshJob(job, request = nativeRequest) {
+  try {
+    await poll(job, request);
+    return true;
+  } catch (error) {
+    const state = ledger();
+    const entry = state.jobs.find((e) => e.job === job);
+    if (entry) {
+      entry.stale = (error?.message ?? error) === "missing" ? "missing" : true;
+      save(state);
+    }
+    return false;
+  }
+}
+
+export function startDelivery() {
+  const resume = () => {
+    void deliver().catch(() => {});
+  };
+  window.addEventListener("online", resume);
+  document.addEventListener("visibilitychange", resume);
+  // Tailscale may reconnect without a WebView 'online' event.
+  setInterval(resume, 60000);
+  resume();
+}
+
+function verifiedItems(response, entry, records) {
+  const body = JSON.parse(entry.body);
+  if (
+    response.version !== 2 ||
+    response.key !== body.key ||
+    timestamp(response.received_at) !== entry.received_at
+  )
+    throw Error("Mismatched approval");
+  return records.map((record) => {
+    const row = response.items.find((r) => r.id === record.id);
+    const previous = entry.items.find((i) => i.id === record.id);
+    if (
+      !row ||
+      !Object.hasOwn(outcomes, row.status) ||
+      !outcomes[row.status].slice(1).includes(row.reason) ||
+      Object.keys(record).some((key) => row.record?.[key] !== record[key]) ||
+      !validJob(row.original_job) ||
+      !(row.attempt === null || validJob(row.attempt)) ||
+      ![
+        "queued",
+        "historical",
+        "checking",
+        "possible",
+        "paused",
+        "closed",
+        "held",
+      ].includes(row.phase) ||
+      !["receiver", "worker", "browser", "operator"].includes(row.source) ||
+      !Number.isSafeInteger(row.revision) ||
+      row.revision < (previous.revision ?? 0) ||
+      (previous.attempt && previous.attempt !== row.attempt) ||
+      (previous.original_job && previous.original_job !== row.original_job) ||
+      ["attested", "withdrawn"].includes(row.reason) !==
+        (row.source === "operator") ||
+      (["confirmed", "sent", "unsent"].includes(row.reason) && !row.attempt)
+    )
+      throw Error("Invalid approval outcome");
+    const {
+      id,
+      status,
+      reason,
+      original_job,
+      attempt,
+      phase,
+      source,
+      revision,
+    } = row;
+    const item = {
+      id,
+      status,
+      reason,
+      original_job,
+      attempt,
+      phase,
+      source,
+      revision,
+    };
+    for (const key of [
+      "received_at",
+      "added_at",
+      "verified_at",
+      "updated",
+      "observed_at",
+      "membership_at",
+    ]) {
+      if (!(key in row)) throw Error("Missing date");
+      item[key] = timestamp(row[key]);
+      if (
+        previous[key] != null &&
+        (item[key] == null ||
+          (["added_at", "received_at"].includes(key)
+            ? previous[key] !== item[key]
+            : previous[key] > item[key]))
+      )
+        throw Error("Stale date");
+    }
+    if (
+      item.updated == null ||
+      (item.source === "browser" && item.observed_at == null) ||
+      (previous.revision === revision &&
+        Object.keys(item).some((k) => item[k] !== previous[k]))
+    )
+      throw Error("Stale outcome");
+    return item;
+  });
 }

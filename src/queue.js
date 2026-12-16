@@ -1,17 +1,8 @@
-// Device-local capture queue for mailing-list adds (ADR 0005).
-//
-// Submit at the door = enqueue + optimistic confirm: addresses queue on this
-// device with zero member action and no network. The coordinator later drains
-// them in Google Groups' own owner UI (the drain screen in src/screens.js
-// presents copy-ready blocks; marking a batch drained clears it here). The
-// capture path never sends. Explicit Send to Meeple is separate. localStorage survives app
-// restarts, so everything captured offline is still queued at home.
-
+// Local-only manual captures. Approved records live in the durable handoff.
 import { writeSignupBackup, validSignups, mergeSignups } from "./backup.js";
-import { delegatedEmails } from "./handoff.js";
+import { delegatedEmails, approvals } from "./handoff.js";
 
 const KEY = "bgn.adds.v1";
-const DRAIN_KEY = "bgn.drainlog.v1";
 
 function load() {
   try {
@@ -23,7 +14,7 @@ function load() {
 
 function save(queue) {
   localStorage.setItem(KEY, JSON.stringify(queue));
-  setTimeout(() => writeSignupBackup(queue), 0);
+  setTimeout(backupSignups, 0);
 }
 
 function readableQueue() {
@@ -42,13 +33,26 @@ export function importSignups(incoming) {
       0,
     );
   const added = count(merged) - count(current);
-  if (added) save(merged);
+  if (added) {
+    // A restored file cannot attest whether the receiver holds a target.
+    for (const it of merged.slice(current.length)) it.recovered = true;
+    save(merged);
+  }
   return added;
 }
 
 export function backupSignups() {
   try {
-    writeSignupBackup(readableQueue());
+    // A recovery file contains facts only, never approval or replay authority.
+    const originals = approvals().flatMap((entry) =>
+      JSON.parse(entry.body).records.map(({ email, name, source }) => ({
+        kind: "one",
+        email,
+        name,
+        source,
+      })),
+    );
+    writeSignupBackup([...readableQueue(), ...originals]);
   } catch {
     /* Preserve unreadable local data. */
   }
@@ -65,50 +69,51 @@ export function pendingAddresses() {
   return load().flatMap((it) => (it.kind === "batch" ? it.emails : [it.email]));
 }
 
-// Defensive cap per presented drain batch. Google's Add members dialog shows
-// no visible address-count limit (captain-verified on the live group,
-// 2026-08-18), but the community-reported owner throttle is ~100 adds/day
-// with 24h+ recovery — never present a mega-batch that could trip it
-// mid-paste. The remainder stays queued for the next batch.
+// A copy block remains manageable. The next block is immediately available.
 export const DRAIN_LIMIT = 100;
-
-function today() {
-  const d = new Date();
-  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+export function recoveredAddresses() {
+  const held = delegatedEmails();
+  return load()
+    .filter((it) => it.recovered)
+    .flatMap((it) => (it.kind === "batch" ? it.emails : [it.email]))
+    .filter((email) => !held.has(email.trim().toLowerCase()));
 }
 
-function drainLog() {
-  try {
-    const rec = JSON.parse(localStorage.getItem(DRAIN_KEY));
-    if (rec?.day === today()) return rec;
-  } catch {
-    // unreadable record: fall through to a fresh day
-  }
-  return { day: today(), n: 0 };
+// Called only after a private ledger check for this exact address. A
+// concurrent delegation still wins, including at mark-drained time.
+export function reconcileRecovered(email) {
+  if (!recoveredAddresses().includes(email))
+    throw Error("Check the private ledger first.");
+  const next = readableQueue().flatMap((it) => {
+    if (
+      !it.recovered ||
+      !(it.kind === "batch" ? it.emails : [it.email]).includes(email)
+    )
+      return [it];
+    const rest = it.emails?.filter((e) => e !== email);
+    const cleared = { kind: "one", email, name: it.name, source: it.source };
+    return rest?.length ? [cleared, { ...it, emails: rest }] : [cleared];
+  });
+  save(next);
 }
 
-// Adds already marked drained today. This device's own tally — adds done
-// elsewhere aren't counted, and the batch cap stays defensive either way.
-export function drainedToday() {
-  return drainLog().n;
+function withheld() {
+  const held = delegatedEmails();
+  for (const email of recoveredAddresses())
+    held.add(email.trim().toLowerCase());
+  return held;
 }
 
-export const remainingToday = () => Math.max(0, DRAIN_LIMIT - drainedToday());
+export function manualAddresses() {
+  const delegated = withheld();
+  return pendingAddresses().filter(
+    (e) => !delegated.has(e.trim().toLowerCase()),
+  );
+}
+export const nextBatch = () => manualAddresses().slice(0, DRAIN_LIMIT);
 
-// The batch the drain screen presents: the FIFO head, capped at what's left
-// of today's budget (empty once the budget is used up — drain the rest tomorrow).
-export const nextBatch = () => {
-  const delegated = delegatedEmails();
-  return pendingAddresses()
-    .filter((e) => !delegated.has(e.trim().toLowerCase()))
-    .slice(0, remainingToday());
-};
-
-// The coordinator pasted this batch into Google's UI and submitted: drop one
-// occurrence of each address (FIFO) and count what was actually removed
-// against today's budget.
 export function markDrained(emails) {
-  const delegated = delegatedEmails();
+  const delegated = withheld();
   if (emails.some((e) => delegated.has(e.trim().toLowerCase())))
     throw Error(
       "Meeple holds these signups; reconcile on host before manual action.",
@@ -131,7 +136,4 @@ export function markDrained(emails) {
     }
   }
   save(next);
-  const rec = drainLog();
-  rec.n += emails.length - left.length;
-  localStorage.setItem(DRAIN_KEY, JSON.stringify(rec));
 }

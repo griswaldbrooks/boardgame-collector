@@ -1,9 +1,3 @@
-// Device-local capture queue (ADR 0005): door submissions queue offline and
-// survive a kill/relaunch, the drain presents a defensively capped FIFO
-// batch, and markDrained clears exactly the drained entries and counts them
-// against the ~100/day budget. localStorage is stubbed — nothing leaves the
-// machine, and the flow touches no network at all.
-
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -73,22 +67,16 @@ test("markDrained clears drained entries, rewrites a split batch, keeps the rest
   ]);
 });
 
-test("markDrained counts drained adds against today's ~100 budget", async () => {
+test("manual blocks have no daily cap", async () => {
   reset();
   const app = await relaunch();
   const emails = Array.from({ length: 105 }, (_, i) => `guest${i}@example.com`);
   app.enqueue({ kind: "batch", emails });
   app.markDrained(emails.slice(0, 100));
 
-  assert.equal(app.drainedToday(), 100);
-  assert.equal(app.remainingToday(), 0, "budget spent");
+  store.set("bgn.drainlog.v1", JSON.stringify({ n: 100 }));
   const restarted = await relaunch();
-  assert.deepEqual(restarted.nextBatch(), [], "nothing more presents today");
-  assert.equal(
-    restarted.pendingAddresses().length,
-    5,
-    "the rest is queued for tomorrow",
-  );
+  assert.deepEqual(restarted.nextBatch(), emails.slice(100));
 });
 
 test("markDrained ignores addresses that were never queued", async () => {
@@ -96,14 +84,6 @@ test("markDrained ignores addresses that were never queued", async () => {
   const app = await relaunch();
   app.enqueue({ kind: "one", email: "alex@example.com" });
   app.markDrained(["ghost@example.com"]); // not in the queue
-  assert.equal(app.drainedToday(), 0, "nothing removed, nothing counted");
-  assert.deepEqual(app.pendingAddresses(), ["alex@example.com"]);
-});
 
-test("the budget resets with the day", async () => {
-  reset();
-  store.set("bgn.drainlog.v1", JSON.stringify({ day: "1999-1-1", n: 100 }));
-  const app = await relaunch();
-  assert.equal(app.drainedToday(), 0, "yesterday's tally does not carry over");
-  assert.equal(app.remainingToday(), app.DRAIN_LIMIT);
+  assert.deepEqual(app.pendingAddresses(), ["alex@example.com"]);
 });
