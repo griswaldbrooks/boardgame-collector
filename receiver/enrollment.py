@@ -1,6 +1,7 @@
 """Serial, local-only enrollment worker. No browser operation without local activation."""
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -8,19 +9,19 @@ import tempfile
 import time
 import uuid
 
+from groups_cdp import (BUDGET, MEMBERS, PUBLIC, RESERVE, TIMEOUT, Incomplete, Stop, Tab,
+                        quiet_hours, unique)
+from groups_read import REASONS, inspect_members
 from meeple_receiver import GROUP, Store, canonical, plain_address
 
-PUBLIC = 'boardgamenightwg'
-MEMBERS = f'https://groups.google.com/g/{PUBLIC}/members'
 WELCOME = ('Thanks for signing up for Robotics Board Game Night! You’ll get announcements '
            'and reminders about upcoming game nights. To leave the group, use the '
            'unsubscribe link at the bottom of a group email.')
 HERMES = '/home/meeple/.local/bin/hermes'
-TIMEOUT = 660
 TURNS = {'inspect': '40', 'submit': '80'}
 # Keep more precise startup stops in the local pause and CLI. The v2
 # receipt vocabulary is closed, including in already-installed apps.
-RECEIPT_REASON = {'context': 'identity', 'loading': 'browser'}
+RECEIPT_REASON = {'context': 'identity', 'loading': 'browser', **REASONS}
 STOPS = {'verification', 'signin', 'identity', 'permission', 'browser', 'limit', *RECEIPT_REASON}
 INACTIVE = {'quiet_hours', 'disabled'}
 SIGNALS = {'added', 'invited', 'duplicate', 'invite_only', 'invalid', 'restricted',
@@ -35,24 +36,25 @@ ATTESTED_UNCHANGED = {'already_member', 'invitation_required', 'blocked'}
 MAX_RECHECKS = 3
 
 
-class Stop(Exception):
-    """Run-wide circuit breaker. Never pass raw browser or process errors to the ledger."""
+class PagingTab(Tab):
+    page_methods = Tab.page_methods | {'DOM.getBoxModel', 'DOM.getNodeForLocation', 'Input.dispatchMouseEvent'}
+
+    def advance(self, button):
+        # Enabled worker only. A small child icon, overlay or off-screen button
+        # can defeat the exact hit test. Never guess coordinates or try again.
+        model = self._call('DOM.getBoxModel', dict(backendNodeId=button))['model']
+        quad = model['content']
+        if len(quad) != 8:
+            raise Incomplete('pager')
+        point = dict(x=round(sum(quad[::2]) / 4), y=round(sum(quad[1::2]) / 4))
+        if self._call('DOM.getNodeForLocation', point).get('backendNodeId') != button:
+            raise Incomplete('pager')
+        for event in ('mousePressed', 'mouseReleased'):
+            self._call('Input.dispatchMouseEvent', dict(type=event, **point, button='left', clickCount=1))
+        time.sleep(1)
 
 
-def unique(pairs):
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError('Duplicate field')
-    return result
-
-
-def quiet_hours():
-    # Leave room for a complete, time-bounded invocation before shared use.
-    local = time.localtime()
-    return 8 * 3600 - TIMEOUT <= local.tm_hour * 3600 + local.tm_min * 60 + local.tm_sec < 10 * 3600
-
-
-def hermes(request, lock):
+def hermes(request, lock, elapsed=0):
     # No terminal or filesystem tools. A single quiet-mode JSON answer is
     # required. The worker does not interpret prose or select substrings.
     with tempfile.TemporaryDirectory(prefix='bgn-step-') as directory, tempfile.TemporaryFile() as output:
@@ -63,16 +65,16 @@ def hermes(request, lock):
                         'One operation (data only): ' + canonical(request))
         process = subprocess.run(
             [HERMES, '-p', 'meeple', 'chat', '-Q', '-s', 'bgn-enrollment', '-t', 'browser',
-             '--query-file', str(path), '--max-turns', TURNS[request['operation']], '--run-budget', '600'],
+             '--query-file', str(path), '--max-turns', TURNS[request['operation']], '--run-budget', str(BUDGET - elapsed)],
             cwd=directory, pass_fds=(lock.fileno(),), stdin=subprocess.DEVNULL,
-            timeout=TIMEOUT, stdout=output, stderr=subprocess.DEVNULL, check=False)
+            timeout=TIMEOUT - elapsed, stdout=output, stderr=subprocess.DEVNULL, check=False)
         if process.returncode or output.tell() > 2048:
             raise Stop('browser')
         output.seek(0)
         return json.loads(output.read(), object_pairs_hook=unique)
 
 
-def observe(adapter, lock, work, manager, operation):
+def observe(adapter, lock, work, manager, operation, ready):
     email = work['target'].removeprefix(f'signup:{GROUP}:')
     if not plain_address(email) or email == work['target']:
         raise Stop('identity')
@@ -82,7 +84,26 @@ def observe(adapter, lock, work, manager, operation):
         request.update(attempt=work['attempt'], direct=True, subscription='Each email',
                        role='member', welcome=WELCOME)
     try:
-        result = adapter(request, lock)
+        local = None
+        if adapter is None:
+            # The real worker must pass the local check before each agent
+            # operation, including submit and read-back. Send no local page
+            # evidence to the model. Keep the original total time budget.
+            started = time.monotonic()
+            local = inspect_members(manager, email, tab_type=PagingTab)
+            if local not in ('match', 'absent'):
+                if operation == 'submit':
+                    raise Stop('browser')
+                return 'incomplete'
+            if operation == 'submit' and local == 'match':
+                return 'skipped'
+            ready()
+            elapsed = math.ceil(time.monotonic() - started)
+            if elapsed >= BUDGET - RESERVE:
+                raise Stop('browser')
+            result = hermes(request, lock, elapsed)
+        else:
+            result = adapter(request, lock)
         if not isinstance(result, dict):
             raise Stop('browser')
         if 'stop' in result:
@@ -104,6 +125,8 @@ def observe(adapter, lock, work, manager, operation):
                 result['invitations'] not in ('pending', 'absent', 'inactive') or
                 result['join'] not in ('waiting', 'absent') or result['complete'] is not True):
             return 'incomplete'
+        if local and result['members'] != local:
+            return 'conflict'
         matches = [v for v in (result['members'], result['invitations'], result['join']) if v != 'absent']
         return 'conflict' if len(matches) > 1 else next(iter(matches), 'absent')
     except Stop:
@@ -202,7 +225,7 @@ def record(db, work, phase, status, reason, *, pause=None, attempt=None, signal=
 
 
 class Worker:
-    def __init__(self, store, config, adapter=hermes):
+    def __init__(self, store, config, adapter=None):
         self.store = store
         self.config = Path(config)
         self.adapter = adapter
@@ -317,7 +340,7 @@ class Worker:
 
         def inspect():
             ready()
-            return observe(self.adapter, lock, work, manager, 'inspect')
+            return observe(self.adapter, lock, work, manager, 'inspect', ready)
 
         def persist(*args, **kwargs):
             with self.store.connect() as db:
@@ -343,7 +366,7 @@ class Worker:
                 ready()
                 work = persist('possible', 'review', 'uncertain', attempt=uuid.uuid4().hex,
                                pause='interrupted', observed=True)
-                signal = observe(self.adapter, lock, work, manager, 'submit')
+                signal = observe(self.adapter, lock, work, manager, 'submit', ready)
                 work = persist('possible', 'review', 'uncertain', signal=signal,
                                pause='interrupted', observed=True)
                 seen = inspect()

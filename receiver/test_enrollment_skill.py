@@ -60,7 +60,17 @@ class SkillExamples(unittest.TestCase):
                 probes.append((scope, call['params']['role']))
         self.assertCountEqual(probes, [('document', 'banner'), ('banner', 'button'),
                                        ('document', 'main'), ('document', 'navigation'),
-                                       ('main', 'heading'), ('main', 'grid')])
+                                       ('main', 'heading'), ('main', 'grid'), ('main', 'tab')])
+        order = {step: i for i, turn in enumerate(turns) for step in turn}
+        self.assertLess(order['buttons'], order['navigation'])
+        self.assertLess(order['navigation'], order['main'])
+        self.assertEqual(self.plan['cellText']['params'], {'backendNodeId': '<emailCell>', 'role': 'StaticText'})
+
+    def test_group_qualified_grid_name_is_exact_and_separate_from_heading(self):
+        self.assertEqual(self.capture('membersGrid', 'Group Members'), ())
+        for other in ('Group members', 'Group Members (2)', ' Group Members', 'Group Members ',
+                      'Pending Group Members', 'Group Members settings', 'Join requests', GROUP_REGION):
+            self.assertIsNone(self.capture('membersGrid', other))
 
     def test_group_region_label_requires_the_exact_display_name_landmark(self):
         self.assertEqual(self.capture('groupNavigation', GROUP_REGION), ())

@@ -85,6 +85,11 @@ class WorkerTests(unittest.TestCase):
         self.calls = []
         self.script = []
         self.worker = e.Worker(self.store, self.config, self.browser)
+        # Mock the separate loopback check even in tests of the real Hermes
+        # launcher. No Chrome endpoint is ever needed by this suite.
+        local = patch.object(e, 'inspect_members', return_value='absent')
+        self.local = local.start()
+        self.addCleanup(local.stop)
 
     def browser(self, req, lock):
         self.calls.append(req['operation'])
@@ -520,7 +525,9 @@ class WorkerTests(unittest.TestCase):
         self.worker.pilot(self.job, '2'*64)
         self.assertEqual(self.calls, [])
 
-    def test_hermes_quiet_query_is_private_and_browser_only(self):
+    @patch.object(e.time, 'monotonic', return_value=0)
+    def test_hermes_quiet_query_is_private_and_browser_only(self, clock):
+        self.local.return_value = 'match'
         def cli(argv, **options):
             path = Path(argv[argv.index('--query-file') + 1])
             self.assertEqual(path.parent.stat().st_mode & 0o077, 0)
@@ -548,7 +555,9 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(options['timeout'], 660)
         self.assertEqual(self.read()['status'], 'already_member')
 
-    def test_hermes_submit_alone_gets_larger_turn_limit_with_same_time_budget(self):
+    @patch.object(e.time, 'monotonic', side_effect=[0, 1.2, 3, 4, 5, 8])
+    def test_hermes_submit_alone_gets_larger_turn_limit_with_same_time_budget(self, clock):
+        self.local.side_effect = ['absent', 'absent', 'match']
         answers = ['absent', 'added', 'member']
         def cli(argv, **options):
             path = Path(argv[argv.index('--query-file') + 1])
@@ -561,8 +570,8 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(answers, [])
         limits = [(argv[argv.index('--max-turns') + 1:], options['timeout'])
                   for (argv,), options in launch.call_args_list]
-        self.assertEqual(limits, [(['40', '--run-budget', '600'], 660), (['80', '--run-budget', '600'], 660),
-                                  (['40', '--run-budget', '600'], 660)])
+        self.assertEqual(limits, [(['40', '--run-budget', '598'], 658), (['80', '--run-budget', '599'], 659),
+                                  (['40', '--run-budget', '597'], 657)])
         self.assertEqual(self.read()['status'], 'added')
 
     def test_hermes_refusal_or_contaminated_stdout_stops_before_submission(self):
