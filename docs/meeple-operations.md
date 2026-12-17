@@ -8,7 +8,7 @@ run the retired processor, including from an old checkout.
 
 ## Updating a paused pilot
 
-For an existing v0.3.10 or v0.3.11 pilot stopped on identity, use this path
+For a pilot stopped on identity or loading in v0.3.10 through v0.3.12, use this path
 only under separate operator authorization. Keep the timer disabled. Do not repeat
 pilot selection, clear the ledger or run the five-table migration below.
 
@@ -18,10 +18,12 @@ pilot selection, clear the ledger or run the five-table migration below.
    owner and manager unchanged. Preserve the original selection and pause.
 2. Stage the reviewed receiver archive as in §1. Verify the digest and
    checksums. Use §3 to point the service and source marker at the same new
-   v0.3.12 release, install the matching skill separately and compare both
+   v0.3.13 release, install the matching skill separately and compare both
    copies. The worker and skill must agree on the startup stop codes. Check
    intake with enrollment off. Leave old timer instances disabled.
-3. Repeat §4. Privately verify that the stop is resolved, the same approved
+3. For a loading pause, use only the separately authorized passive check below
+   and stop for a decision. Before considering any enrollment, repeat §4.
+   Privately verify that the stop is resolved, the same approved
    pilot remains selected, normal processing is off, and the paused item
    has **no attempt** and no possible click. If evidence differs or is
    uncertain, stop and reconcile under §6.
@@ -31,6 +33,56 @@ pilot selection, clear the ledger or run the five-table migration below.
    then `run` once (§5). This starts a fresh inspection. On another stop,
    leave paused. Verify the receipt and actual outcome before considering
    promotion. Never repeat a possible submission.
+
+### Passive pilot check
+
+The operator can use a verified staged release from §1 without switching
+services, installing the skill or changing any pins. Keep the timer disabled,
+the worker idle and enrollment off. Confirm that local access to the existing
+Chrome loopback CDP endpoint on port 9222 is already authorized. Stop if it
+would require new grants, a profile change or a different endpoint. Keep the
+browser free. Observe the quiet window and its 660-second lead time in §4.
+
+Use system Python 3.11+ with `websocket-client` (tested with 1.7.0). The
+receiver and synthetic suite do not need the WebSocket package. Use the
+original job and item IDs from the selected approval as private shell variables.
+Keep shell tracing off. With §1's paths, run once under separate authorization.
+
+```sh
+set +x
+( cd "$R" && sha256sum --check --quiet SHA256SUMS ) &&
+/usr/bin/python3 -B -c 'import websocket; print(websocket.__version__)' &&
+printf '%s\n' "$JOB" "$ITEM" | /usr/bin/python3 -B "$R/receiver/inspect_pilot.py" --data "$D" --config "$C"
+```
+
+This standalone command takes the existing processor lock, opens the existing
+database read-only and requires the original approved v2 signup, exact owner and
+manager pins, pilot mode, an active `loading` pause and no attempt. Enrollment
+must be `"off"` or absent. It does not inspect or change systemd, write the
+ledger, dispatch Hermes, invoke a skill or alter the pause. It reads only in
+one new tab, verifies the origin and path, checks the banner account, group
+landmark and active Members grid in order and closes its own tab. It sends
+no input. One initial blank and one missing-control pass each allow a
+one-second wait on the same tab. A conflict or challenge stops immediately.
+
+**Exit zero means startup verified.** Read the separate coverage line.
+
+- `coverage=incomplete members=unknown` leaves membership unresolved. The
+  passive reader cannot turn pages. Even an apparent exact hit on the first
+  page of a multipage list produces no verdict. `reason=more_pages` means a
+  reconciled first page with more to read. Unknown pager, filter, range,
+  column, row or email evidence also leaves coverage incomplete.
+- `coverage=complete` reports `members=match` or `members=absent` only for a
+  fully reconciled, unfiltered Members list. The reader compares the whole
+  standalone address from scoped StaticText in the email column or the final
+  line of a combined Member cell. It ignores the abbreviated display line.
+- A nonzero exit indicates a stop or invalid invocation. Keep only the codes.
+  Do not retry, change accounts, solve a challenge or clear the pause.
+
+No result establishes manager rights, invitation or join-request state,
+form readiness, consent to act, or safety to resume. The reader sends no page
+content to a model. Chrome itself can retain ordinary browsing history.
+An interrupted process or failed close can leave the new tab open.
 
 ## 1. Prepare a reviewed release and rehearse offline
 
@@ -65,11 +117,12 @@ buttons under the unnamed banner and Members content under main, each in a
 later turn than its scope, and reread the document. It applies the account,
 group-landmark, Members and view patterns to independently written
 synthetic labels, including line breaks before the address, slugs, suffixes,
-count badges and other views' labels. The stop and
-retry decisions are skill prose the model interprets, so the fixture cannot
-prove them. It also cannot prove live Chrome names, that Hermes follows the
-instructions or exposes those methods, fits all pages within 40 inspect or
-80 submit turns and 600 seconds, or closes the tab on every exit.
+count badges and other views' labels. Synthetic CDP replies also exercise
+the local code, including first-page reconciliation, multipage lists left
+incomplete, unrelated navigation landmarks, incomplete evidence, startup stops,
+target cleanup, the passive command's method restrictions and unchanged
+SQLite state. These tests cannot establish live labels, pagination layout,
+tool availability, model behavior or time to finish a real page.
 
 On the host, run as the existing unprivileged Meeple user. These are plain
 commands for an operator shell. Set `SHA` to the full reviewed commit and
@@ -201,17 +254,30 @@ proves a negative lookup or a successful form submission.
 
 ### Hermes 1.0.4 preflight
 
-Keep enrollment off and the timer disabled during these checks. The worker
-uses the profile's Hermes launcher (private Python 3.14) once per operation.
+Keep enrollment off and the timer disabled during these checks. When separately
+enabled, the worker first runs the local checks described above before each
+inspection, possible submission and read-back. It needs the same local Python
+dependency and existing Chrome route. Neither local reader turns pages or
+sends input. A known limitation: a multipage Members list leaves the local
+check incomplete, so the target is held for review without dispatch, even
+after an apparent hit on the first page. Any uncertainty blocks submission.
+A local match at the submit check skips dispatch. Only a complete local read
+allows the separate Hermes inspection, which must agree about Members. The
+local reader sends no page evidence to Hermes. The skill independently
+reads its own tab and can expose page data to the configured model provider.
+
+The worker uses the profile's Hermes launcher (private Python 3.14).
 Keep the receiver and worker on their existing system Python. The following
 is the fixed argument list for comparison only. Inspection uses
 `--max-turns 40`. Submit alone uses `--max-turns 80` because it repeats every
-check before its single click. Both keep `--run-budget 600` and the worker's
-660-second timeout. **Do not invoke the skill by hand.**
+check before its single click. The worker subtracts the local check's elapsed
+seconds, rounded up, from the 600-second operation budget (`REMAINING`) and
+660-second timeout. It preserves the 90-second reserve.
+**Do not invoke the skill by hand.**
 
 ```text
-/home/meeple/.local/bin/hermes -p meeple chat -Q -s bgn-enrollment -t browser --query-file QUERY_FILE --max-turns 40 --run-budget 600
-/home/meeple/.local/bin/hermes -p meeple chat -Q -s bgn-enrollment -t browser --query-file QUERY_FILE --max-turns 80 --run-budget 600
+/home/meeple/.local/bin/hermes -p meeple chat -Q -s bgn-enrollment -t browser --query-file QUERY_FILE --max-turns 40 --run-budget REMAINING
+/home/meeple/.local/bin/hermes -p meeple chat -Q -s bgn-enrollment -t browser --query-file QUERY_FILE --max-turns 80 --run-budget REMAINING
 ```
 
 1. Check the installed version, chat options and profile using read-only
@@ -251,11 +317,12 @@ without retaining labels, addresses, page content or target IDs.
   when a line break precedes it. Reject partial or ambiguous matches and
   matches outside that control. No full accessibility tree, page evaluation,
   console or additional grants.
-- Check the observed origin, Members path and stable root, the group-specific
-  navigation landmark and actual Members content under main: a heading or
-  grid name fully matching the skill's Members pattern, optionally with a
-  count badge, and no Pending members, Pending invitations or Join requests
-  label there. Do not record the observed labels. The display
+- Check the observed origin, Members path and stable root, exactly one
+  navigation landmark named exactly after the group (other navigation
+  regions can coexist) and one active grid under main named exactly
+  **Group Members** or **Members** (only the latter may carry a count).
+  A neutral heading proves nothing. Pending members, Pending invitations
+  and Join requests conflict in headings, grids or selected tabs. Do not record the observed labels. The display
   name **Robotics Game Night - Working Group** differs from the slug
   `boardgamenightwg`. A navigation link cannot prove the active group.
   A new target's initial `about:blank` allows one extra document read that
@@ -267,7 +334,8 @@ without retaining labels, addresses, page content or target IDs.
 - Check each unfiltered view independently, including the selected pending
   tab, visible email/status columns, stable contiguous page ranges, totals
   and explicit empty states. Confirm the scoped responses fit the tool and
-  turn limits. Missing rows or partial searches cannot establish absence.
+  turn limits. Missing rows or partial searches cannot establish a hit or
+  absence. Verify whole email fields independently of any display line.
   Never approve a join request.
 - Require one `Target.closeTarget` for the created ID on success and every
   handled stop or error, with no other page work after a stop. An abrupt
@@ -354,6 +422,9 @@ the same receipt vocabulary.
 
 | Local stop | What to verify privately | Receipt reason |
 | --- | --- | --- |
+| `wrong_url`, `document_changed` | Canonical Members location and stable document | `identity` |
+| `account_conflict`, `group_conflict`, `view_conflict` | Conflicting or lost account, duplicate or lost exact group landmark, or conflicting active grid respectively | `identity` |
+| `document_loading`, `account_missing`, `group_missing`, `view_missing` | First unsettled check after the bounded wait | `browser` |
 | `context` | Origin, group and the initial Members view, including another view's label under main | `identity` |
 | `identity` | Pinned manager and exact account control | `identity` |
 | `loading` | The tab stayed `about:blank`, or required controls and a stable document were never established within the bound. The cause is unknown. | `browser` |
