@@ -118,7 +118,8 @@ later turn than its scope, and reread the document. It applies the account,
 group-landmark, Members and view patterns to independently written
 synthetic labels, including line breaks before the address, slugs, suffixes,
 count badges and other views' labels. Synthetic CDP replies also exercise
-the local code, including pagination, incomplete evidence, startup stops,
+the local code, including first-page reconciliation, multipage lists left
+incomplete, unrelated navigation landmarks, incomplete evidence, startup stops,
 target cleanup, the passive command's method restrictions and unchanged
 SQLite state. These tests cannot establish live labels, pagination layout,
 tool availability, model behavior or time to finish a real page.
@@ -256,9 +257,10 @@ proves a negative lookup or a successful form submission.
 Keep enrollment off and the timer disabled during these checks. When separately
 enabled, the worker first runs the local checks described above before each
 inspection, possible submission and read-back. It needs the same local Python
-dependency and existing Chrome route. Only this enabled path may advance a
-Members page. It checks the range twice, the unique enabled Next page button
-and a center hit on that same button. Any uncertainty blocks submission.
+dependency and existing Chrome route. Neither local reader turns pages or
+sends input. A known limitation: a multipage Members list leaves the local
+check incomplete, so the target is held for review without dispatch, even
+after an apparent hit on the first page. Any uncertainty blocks submission.
 A local match at the submit check skips dispatch. Only a complete local read
 allows the separate Hermes inspection, which must agree about Members. The
 local reader sends no page evidence to Hermes. The skill independently
@@ -315,8 +317,9 @@ without retaining labels, addresses, page content or target IDs.
   when a line break precedes it. Reject partial or ambiguous matches and
   matches outside that control. No full accessibility tree, page evaluation,
   console or additional grants.
-- Check the observed origin, Members path and stable root, the group-specific
-  navigation landmark and one active grid under main named exactly
+- Check the observed origin, Members path and stable root, exactly one
+  navigation landmark named exactly after the group (other navigation
+  regions can coexist) and one active grid under main named exactly
   **Group Members** or **Members** (only the latter may carry a count).
   A neutral heading proves nothing. Pending members, Pending invitations
   and Join requests conflict in headings, grids or selected tabs. Do not record the observed labels. The display
@@ -420,7 +423,7 @@ the same receipt vocabulary.
 | Local stop | What to verify privately | Receipt reason |
 | --- | --- | --- |
 | `wrong_url`, `document_changed` | Canonical Members location and stable document | `identity` |
-| `account_conflict`, `group_conflict`, `view_conflict` | Conflicting account, group landmark or active grid respectively | `identity` |
+| `account_conflict`, `group_conflict`, `view_conflict` | Conflicting or lost account, duplicate or lost exact group landmark, or conflicting active grid respectively | `identity` |
 | `document_loading`, `account_missing`, `group_missing`, `view_missing` | First unsettled check after the bounded wait | `browser` |
 | `context` | Origin, group and the initial Members view, including another view's label under main | `identity` |
 | `identity` | Pinned manager and exact account control | `identity` |

@@ -4,7 +4,7 @@ import hashlib
 import re
 import time
 
-from groups_cdp import Incomplete, MEMBERS, Stop, Tab, owned_tab
+from groups_cdp import Incomplete, MEMBERS, Stop, owned_tab
 from meeple_receiver import plain_address
 
 GROUP_NAME = 'Robotics Game Night - Working Group'
@@ -128,12 +128,11 @@ def account(tab, root, manager):
 
 
 def group(tab, root):
-    regions = [n for n in nodes(tab, root, 'navigation') if 'navigation links' in name(n).lower()]
-    if not regions:
-        return False
-    if len(regions) != 1 or name(regions[0]) != LANDMARK:
+    # Only exact matches count. Unrelated navigation regions can coexist.
+    regions = [n for n in nodes(tab, root, 'navigation') if name(n) == LANDMARK]
+    if len(regions) > 1:
         raise Stop('group_conflict')
-    return not flag(regions[0], 'busy')
+    return bool(regions) and not flag(regions[0], 'busy')
 
 
 @dataclass(frozen=True)
@@ -186,9 +185,9 @@ def verify(tab, manager, *, startup=False):
         if document(tab) != (root, url):
             missing = 'document_loading' if startup else 'document_changed'
         elif not signed_in:
-            missing = 'account_missing'
+            missing = 'account_missing' if startup else 'account_conflict'
         elif not correct_group:
-            missing = 'group_missing'
+            missing = 'group_missing' if startup else 'group_conflict'
         elif not page:
             missing = 'view_missing'
         else:
@@ -267,42 +266,36 @@ def pagination(tab, page):
     next_page = require_one([b for b in buttons if name(b).strip() == 'Next page'], 'pager')
     if flag(next_page, 'disabled') != (last == total):
         raise Incomplete('pager')
-    return first, last, total, node_id(next_page)
+    return first, last, total
 
 
 def members(tab, manager, email, page):
-    expected, total, found = 1, None, False
-    seen = set()
-    while True:
-        before = pagination(tab, page)
-        first, last, current, button = before
-        if first != expected or (total is not None and total != current):
-            raise Incomplete('pagination')
-        total = current
-        for address in read_rows(tab, page, last - first + 1):
-            digest = hashlib.sha256(address.encode()).digest()
-            if digest in seen:
-                raise Incomplete('duplicate')
-            seen.add(digest)
-            found |= address == email.lower()
-        if pagination(tab, page) != before or len(seen) != last:
-            raise Incomplete('pagination')
-        if verify(tab, manager) != page:
-            raise Stop('document_changed')
-        if last == total:
-            return 'match' if found else 'absent'
-        expected = last + 1
-        tab.advance(button)
-        following = verify(tab, manager)
-        if following.root != page.root:
-            raise Stop('document_changed')
-        page = following
+    # Both readers are passive. They never turn pages, so a multipage list
+    # stays incomplete and proves neither membership nor absence.
+    found, seen = False, set()
+    before = pagination(tab, page)
+    first, last, total = before
+    if first != 1:
+        raise Incomplete('pagination')
+    for address in read_rows(tab, page, last - first + 1):
+        digest = hashlib.sha256(address.encode()).digest()
+        if digest in seen:
+            raise Incomplete('duplicate')
+        seen.add(digest)
+        found |= address == email.lower()
+    if pagination(tab, page) != before or len(seen) != last:
+        raise Incomplete('pagination')
+    if verify(tab, manager) != page:
+        raise Stop('document_changed')
+    if last != total:
+        raise Incomplete('more_pages')
+    return 'match' if found else 'absent'
 
 
-def inspect_members(manager, email, *, tab_type=Tab):
+def inspect_members(manager, email):
     if not plain_address(manager) or not plain_address(email):
         raise Stop('identity')
-    with owned_tab(tab_type) as tab:
+    with owned_tab() as tab:
         page = verify(tab, manager, startup=True)
         try:
             return members(tab, manager, email, page)

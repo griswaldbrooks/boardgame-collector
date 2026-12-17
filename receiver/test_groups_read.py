@@ -49,7 +49,6 @@ class Socket:
                              ['alt…', 'alt@example.invalid']])
         self.change = lambda *_: None
         self.close_ok = True
-        self.hit = 13
 
     def populate(self, start, total, rows):
         last = start + len(rows) - 1
@@ -84,12 +83,6 @@ class Socket:
             elif method == 'Accessibility.queryAXTree':
                 key = (params['backendNodeId'], params['role'])
                 result = {'nodes': self.ax.get(key, [])}
-            elif method == 'DOM.getBoxModel' and params == {'backendNodeId': 13}:
-                result = {'model': {'content': [2, 2, 6, 2, 6, 8, 2, 8]}}
-            elif method == 'DOM.getNodeForLocation' and params == {'x': 4, 'y': 5}:
-                result = {'backendNodeId': self.hit}
-            elif method == 'Input.dispatchMouseEvent':
-                result = {}
             else:
                 raise AssertionError(method)
         return json.dumps(dict(out, result=result))
@@ -139,8 +132,8 @@ class Offline(unittest.TestCase):
         self.addCleanup(mock.stop)
         return mock.start()
 
-    def inspect(self, **kwargs):
-        return groups.inspect_members(MANAGER, TARGET, **kwargs)
+    def inspect(self):
+        return groups.inspect_members(MANAGER, TARGET)
 
     def passive(self):
         calls = self.socket.calls
@@ -185,9 +178,8 @@ class Reader(Offline):
 
     def test_conflicts_stop_without_retry_and_ignore_menu_links(self):
         for key, labels, reason in (
-                ((1, 'navigation'), ['Wrong navigation links'], 'group_conflict'),
-                ((1, 'navigation'), [REGION, 'Other navigation links'], 'group_conflict'),
                 ((1, 'navigation'), [REGION, REGION], 'group_conflict'),
+                ((1, 'navigation'), ['Menu', REGION, 'Other Club navigation links', REGION], 'group_conflict'),
                 ((7, 'heading'), ['Pending members (3)'], 'view_conflict'),
                 ((7, 'heading'), ['Join requests'], 'view_conflict'),
                 ((7, 'grid'), ['Group members'], 'view_conflict'),
@@ -199,6 +191,36 @@ class Reader(Offline):
                 self.socket.ax[5, 'link'] = [node('link', 49, 'Members')]
                 self.socket.ax[key] = [node(key[1], n+50, label) for n, label in enumerate(labels)]
                 with self.assertRaisesRegex(cdp.Stop, '^'+reason+'$'):
+                    self.inspect()
+                self.passive()
+        self.sleep.assert_not_called()
+
+    def test_unrelated_navigation_landmarks_coexist_with_the_one_exact_group_landmark(self):
+        unrelated = ['Main menu', 'Other Club navigation links', 'Wrong navigation links',
+                     REGION.lower(), REGION + ' extra', ' ' + REGION, 'boardgamenightwg navigation links']
+        self.socket.ax[1, 'navigation'] = [node('navigation', 50 + i, label)
+                                           for i, label in enumerate(unrelated + [REGION])]
+        self.assertEqual(self.inspect(), 'match')
+        self.sleep.assert_not_called()
+        self.passive()
+        self.socket = Socket()
+        self.socket.ax[1, 'navigation'] = [node('navigation', 50 + i, label) for i, label in enumerate(unrelated)]
+        self.socket.ax[5, 'link'] = [node('link', 61, REGION)]
+        with self.assertRaisesRegex(cdp.Stop, '^group_missing$'):
+            self.inspect()
+        self.sleep.assert_called_once_with(1)
+        self.assertNotIn((9, 'row'), self.socket.probes())
+        self.passive()
+
+    def test_loss_of_the_verified_group_or_account_after_startup_conflicts(self):
+        for key, reason in (((1, 'navigation'), 'group_conflict'), ((2, 'button'), 'account_conflict')):
+            with self.subTest(key=key):
+                self.socket = Socket()
+                def change(method, params, key=key):
+                    if params.get('role') == 'row':
+                        self.socket.ax[key] = [node(key[1], 70, 'Other Club navigation links')]
+                self.socket.change = change
+                with self.assertRaisesRegex(cdp.Stop, '^' + reason + '$'):
                     self.inspect()
                 self.passive()
         self.sleep.assert_not_called()
@@ -295,30 +317,10 @@ class Reader(Offline):
         self.socket.ax[7, 'grid'] = [node('grid', 9, 'Members (3)')]
         self.assertEqual(self.inspect(), 'incomplete_range')
 
-    def test_contiguous_pages_only_stable_totals_no_repeats(self):
-        for start, total, address, expected in (
-                (2, 2, TARGET, 'match'), (2, 2, 'other@example.org', 'absent'),
-                (1, 2, TARGET, 'incomplete_pagination'), (3, 3, TARGET, 'incomplete_pagination'),
-                (2, 3, TARGET, 'incomplete_pagination'), (2, 2, 'one@example.org', 'incomplete_duplicate')):
-            with self.subTest(start=start, total=total, expected=expected):
-                self.socket = Socket()
-                self.socket.populate(1, 2, [['one…', 'one@example.org']])
-                def turn(method, params):
-                    if method == 'Input.dispatchMouseEvent' and params.get('type') == 'mouseReleased':
-                        self.socket.populate(start, total, [['two…', address]])
-                self.socket.change = turn
-                self.assertEqual(self.inspect(tab_type=enrollment.PagingTab), expected)
-                events = [c['params']['type'] for c in self.socket.calls if c['method'].startswith('Input.')]
-                self.assertEqual(events, ['mousePressed', 'mouseReleased'])
-
-    def test_enabled_pager_refuses_an_obscured_button_and_passive_transport_refuses_input(self):
-        self.socket.hit = 99
-        self.socket.populate(1, 2, [['guest…', TARGET]])
-        self.assertEqual(self.inspect(tab_type=enrollment.PagingTab), 'incomplete_pager')
-        self.assertFalse(any(c['method'].startswith('Input.') for c in self.socket.calls))
-        with cdp.owned_tab(cdp.Tab) as tab:
+    def test_passive_transport_refuses_input_navigation_and_whole_page_reads(self):
+        with cdp.owned_tab() as tab:
             for method in ('Input.dispatchMouseEvent', 'Runtime.evaluate', 'Page.navigate',
-                           'Accessibility.getFullAXTree', 'DOM.getBoxModel'):
+                           'Accessibility.getFullAXTree', 'DOM.getBoxModel', 'DOM.getNodeForLocation'):
                 with self.assertRaisesRegex(cdp.Stop, '^browser$'):
                     tab._call(method, {})
 
@@ -493,6 +495,15 @@ class Pilot(Offline):
         self.socket.populate(1, 1, [['guest…']])
         self.worker().run()
         self.assertEqual(self.store.read(self.job)['items'][0]['reason'], 'incomplete')
+        self.passive()
+
+    def test_enabled_worker_never_turns_pages_and_multipage_hit_stays_unresolved(self):
+        self.socket.populate(1, 2, [['guest…', TARGET]])
+        with patch.object(enrollment, 'hermes') as agent:
+            self.worker().run()
+        agent.assert_not_called()
+        row = self.store.read(self.job)['items'][0]
+        self.assertEqual((row['phase'], row['reason'], row['attempt']), ('held', 'incomplete', None))
         self.passive()
 
     def test_disagreement_prevents_attempt(self):

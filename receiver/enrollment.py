@@ -9,8 +9,7 @@ import tempfile
 import time
 import uuid
 
-from groups_cdp import (BUDGET, MEMBERS, PUBLIC, RESERVE, TIMEOUT, Incomplete, Stop, Tab,
-                        quiet_hours, unique)
+from groups_cdp import BUDGET, MEMBERS, PUBLIC, RESERVE, TIMEOUT, Stop, quiet_hours, unique
 from groups_read import REASONS, inspect_members
 from meeple_receiver import GROUP, Store, canonical, plain_address
 
@@ -34,24 +33,6 @@ UNCHANGED = {('failed', 'invalid'), ('failed', 'restricted'), ('failed', 'inelig
              ('failed', 'declined'), ('invitation_required', 'unsent'), ('already_member', 'duplicate')}
 ATTESTED_UNCHANGED = {'already_member', 'invitation_required', 'blocked'}
 MAX_RECHECKS = 3
-
-
-class PagingTab(Tab):
-    page_methods = Tab.page_methods | {'DOM.getBoxModel', 'DOM.getNodeForLocation', 'Input.dispatchMouseEvent'}
-
-    def advance(self, button):
-        # Enabled worker only. A small child icon, overlay or off-screen button
-        # can defeat the exact hit test. Never guess coordinates or try again.
-        model = self._call('DOM.getBoxModel', dict(backendNodeId=button))['model']
-        quad = model['content']
-        if len(quad) != 8:
-            raise Incomplete('pager')
-        point = dict(x=round(sum(quad[::2]) / 4), y=round(sum(quad[1::2]) / 4))
-        if self._call('DOM.getNodeForLocation', point).get('backendNodeId') != button:
-            raise Incomplete('pager')
-        for event in ('mousePressed', 'mouseReleased'):
-            self._call('Input.dispatchMouseEvent', dict(type=event, **point, button='left', clickCount=1))
-        time.sleep(1)
 
 
 def hermes(request, lock, elapsed=0):
@@ -90,7 +71,7 @@ def observe(adapter, lock, work, manager, operation, ready):
             # operation, including submit and read-back. Send no local page
             # evidence to the model. Keep the original total time budget.
             started = time.monotonic()
-            local = inspect_members(manager, email, tab_type=PagingTab)
+            local = inspect_members(manager, email)
             if local not in ('match', 'absent'):
                 if operation == 'submit':
                     raise Stop('browser')

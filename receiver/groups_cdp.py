@@ -150,23 +150,20 @@ class Tab:
             raise Stop('browser')
         return self._call('Accessibility.queryAXTree', dict(backendNodeId=scope, role=role))['nodes']
 
-    def advance(self, button):
-        raise Incomplete('more_pages')
-
     def close(self, target):
         if self._call('Target.closeTarget', {'targetId': target}, browser=True).get('success') is not True:
             raise Stop('browser')
 
 
 @contextmanager
-def owned_tab(tab_type):
+def owned_tab():
     try:
         with ExitStack() as connections:
             target = None
             failed = True
             try:
                 with deadline(BUDGET - RESERVE):
-                    tab = tab_type(connections.enter_context(connection()))
+                    tab = Tab(connections.enter_context(connection()))
                     target = tab.create()
                     tab.attach(target)
                     yield tab
