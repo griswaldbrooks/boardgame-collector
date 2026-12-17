@@ -93,14 +93,19 @@ def notices(tab, root):
         raise Stop('browser')
 
 
+# Chrome reports a new target's initial empty document with an empty
+# documentURL (baseURL about:blank) before the requested navigation commits.
+INITIAL = ('about:blank', '')
+
+
 def document(tab, *, blank=False):
     root = tab.document()
     url = root['documentURL']
-    if blank and url == 'about:blank':
+    if blank and url in INITIAL:
         time.sleep(WAIT)
         root = tab.document()
         url = root['documentURL']
-        if url == 'about:blank':
+        if url in INITIAL:
             raise Stop('document_loading')
     if re.search(r'/sorry/|/recaptcha/|/challenge/', url):
         raise Stop('verification')

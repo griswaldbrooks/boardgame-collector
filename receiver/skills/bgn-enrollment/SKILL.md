@@ -38,7 +38,7 @@ Use this plan with the templates below. Each inner array is one turn of separate
 }
 ```
 
-The first `document` after `create` may still show exactly `about:blank`, the new target's initial page. Then read `document` once more in the next turn. That blank observation happens at most once per operation and is not a pass. A canonical origin and path start pass 1. Still `about:blank` means `{"stop":"document_loading"}`. Any other URL is never treated as blank.
+The first `document` after `create` may still show the new target's initial page: `documentURL` exactly `about:blank` or empty (with `baseURL` `about:blank`). Then read `document` once more in the next turn. That blank observation happens at most once per operation and is not a pass. A canonical origin and path start pass 1. Still blank means `{"stop":"document_loading"}`. Any other URL is never treated as blank.
 
 1. From `document` require the exact HTTPS origin `https://groups.google.com` and exact path `/g/boardgamenightwg/members` in `result.root.documentURL`. A query or fragment alone does not change the origin or path. It never proves group or identity and is never followed, including any URL embedded in it. Use the numeric `result.root.backendNodeId` for this pass.
 2. Query `banner` alone on that document. A single visible, non-ignored `role.value` of `banner` with **empty** `name.value` is valid. Its children are still unread. Take its numeric `backendDOMNodeId` from `result.nodes`. **Call `buttons` next** with that number as `params.backendNodeId`. Never require a named banner, use its child IDs or conclude anything about the account from a landmark scan.

@@ -256,6 +256,41 @@ class Reader(Offline):
         self.assertIn((55, 'button'), self.socket.probes())
         self.passive()
 
+    def test_chrome_initial_empty_document_and_dom_notifications(self):
+        # Wire shape observed from headless Chrome 158 on a new target: the
+        # first getDocument reports documentURL '' (baseURL about:blank), and
+        # the next one is preceded by DOM notification events on the session.
+        self.socket.url = ''
+        events = [{'method': 'DOM.scrollableFlagUpdated', 'sessionId': 'bound',
+                   'params': {'nodeId': 1, 'isScrollable': False}},
+                  {'method': 'DOM.documentUpdated', 'sessionId': 'bound', 'params': {}}]
+        recv, pending = self.socket.recv, []
+        def loaded(_):
+            self.socket.url = URL
+            pending.extend(events)
+        def deliver():
+            return json.dumps(pending.pop(0)) if pending else recv()
+        self.sleep.side_effect = loaded
+        self.socket.recv = deliver
+        self.assertEqual(self.inspect(), 'match')
+        self.sleep.assert_called_once_with(1)
+        self.passive()
+        # Still empty after the one wait is loading, never a wrong URL.
+        self.socket = Socket()
+        self.socket.url = ''
+        self.sleep.reset_mock(side_effect=True)
+        with self.assertRaisesRegex(cdp.Stop, '^document_loading$'):
+            self.inspect()
+        self.passive()
+        # Events for another session or domain still stop the reader.
+        for event in ({'method': 'DOM.documentUpdated', 'sessionId': 'other', 'params': {}},
+                      {'method': 'Page.frameNavigated', 'sessionId': 'bound', 'params': {}}):
+            self.socket = Socket()
+            recv, queued = self.socket.recv, [event]
+            self.socket.recv = lambda: json.dumps(queued.pop()) if queued else recv()
+            with self.assertRaisesRegex(cdp.Stop, '^browser$'):
+                self.inspect()
+
     def test_origin_path_verification_and_cleanup(self):
         for url, reason in ((URL+'s', 'wrong_url'), (URL.replace('/g/', '/g/other/'), 'wrong_url'),
                             (URL.replace('.com', '.com.invalid'), 'wrong_url'),

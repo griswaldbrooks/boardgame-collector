@@ -117,9 +117,10 @@ class Tab:
                 if (event == 'Target.detachedFromTarget' and method == 'Target.closeTarget'
                         and details['sessionId'] == self.session):
                     continue
-                # getDocument enables DOM events. A navigation can finish
-                # while reading about:blank. verify() rechecks the root.
-                if (event in ('DOM.documentUpdated', 'DOM.childNodeCountUpdated') and self.session
+                # getDocument enables DOM events, e.g. documentUpdated after
+                # the initial blank or scrollableFlagUpdated. They carry no
+                # evidence and are ignored. verify() rechecks the root.
+                if (isinstance(event, str) and event.startswith('DOM.') and self.session
                         and message.get('sessionId') == self.session):
                     continue
                 raise Stop('browser')
